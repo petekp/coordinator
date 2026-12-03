@@ -37,7 +37,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "coordinator", "scripts"))
+import assignments  # noqa: E402
 from config import CONFIG  # noqa: E402
+import runtime  # noqa: E402
 from ended import ended_record_rows, prune_ended  # noqa: E402
 from diskuse import scratch_rows, simulator_rows, size_mb  # noqa: E402
 from mainsync import fast_forward_row  # noqa: E402
@@ -74,64 +76,56 @@ def worktrees(repo):
 
 
 HC_NOT_FOUND = 3
-AGENT_PROGRAMS = {"claude", "codex"}
-
-
-def runs_an_agent(listed, terminal):
-    """Claude Code, or a program that reports a status, as coding agents do and shells do not. An agent
-    started from its terminal's shell has no status in `hc ls`, and `hc get` shows it in the foreground."""
-    argv = (terminal.get("foreground") or {}).get("argv") or []
-    started_from_its_shell = bool(argv) and os.path.basename(argv[0]) in AGENT_PROGRAMS
-    return listed.get("agent") == "claude-code" or listed.get("status") is not None or started_from_its_shell
+AGENT_PROGRAMS = ("claude", "codex")
 
 
 def live_sessions():
-    """Agent sessions in live herdr-core terminals, each with the folder it runs in now.
+    """Live agent sessions across Herdr (when installed) and non-Herdr durable assignments.
 
-    None when herdr-core could not be read, apart from a terminal that ended
-    between the listing and its lookup.
+    Returns None when herdr-core is installed (`hc` on PATH) and could not be read,
+    so callers fail closed instead of removing an occupied worktree.
     """
-    out = run("hc", "ls", "--json")
-    if out is None:
+    herdr_sessions = runtime.HerdrRuntime().occupants(AGENT_PROGRAMS)
+    if herdr_sessions is None:
         return None
-    sessions = []
-    for listed in json.loads(out).get("terminals", []):
-        try:
-            got = subprocess.run(["hc", "get", listed["address"], "--json"], capture_output=True, text=True)
-        except OSError:
-            return None
-        if got.returncode == HC_NOT_FOUND:
+    sessions = list(herdr_sessions)
+    seen_cwds = {s["cwd"] for s in sessions if s.get("cwd")}
+    try:
+        external_records = assignments.load_assignments(strict=True)
+    except (OSError, ValueError):
+        return None
+    for record in external_records:
+        if record.get("runtime") == "herdr" or not record.get("cwd"):
             continue
-        if got.returncode != 0:
-            return None
-        terminal = json.loads(got.stdout)
-        if not runs_an_agent(listed, terminal):
+        real_cwd = os.path.realpath(record["cwd"])
+        if not os.path.isdir(real_cwd) or real_cwd in seen_cwds:
             continue
-        labels = terminal.get("labels") or {}
-        cwd = (terminal.get("foreground") or {}).get("cwd") or terminal.get("cwd")
+        seen_cwds.add(real_cwd)
         sessions.append({
-            "name": terminal.get("name") or terminal["address"],
-            "tab": labels.get("where") or "no tab",
-            "cwd": os.path.realpath(cwd) if cwd else "",
-            "inbox": labels.get("inbox.status") if labels.get("inbox.needs-you") else None,
+            "name": record["name"],
+            "tab": record.get("tab_label") or record.get("runtime") or "external",
+            "cwd": real_cwd,
+            "inbox": None,
         })
     return sessions
 
 
 def processes_by_cwd():
-    """(pid, command, cwd or executable path) for every process."""
-    out = run("lsof", "-d", "cwd,txt", "-Fpcn")
+    """(pid, command, fd, cwd or executable path) for every process."""
+    out = run("lsof", "-d", "cwd,txt", "-Fpcfn")
     if out is None:
         return None
-    rows, pid, cmd = [], None, None
+    rows, pid, cmd, fd = [], None, None, "cwd"
     for line in out.splitlines():
         tag, value = line[:1], line[1:]
         if tag == "p":
-            pid = value
+            pid, fd = value, "cwd"
         elif tag == "c":
             cmd = value
+        elif tag == "f":
+            fd = value
         elif tag == "n":
-            rows.append((pid, cmd, value))
+            rows.append((pid, cmd, fd, value))
     return rows
 
 
@@ -142,7 +136,7 @@ def inside(path, folder):
 
 def processes_inside(procs, folder):
     return sorted({
-        f"{pid} {cmd}" for pid, cmd, name in procs
+        f"{pid} {cmd}" for pid, cmd, _fd, name in procs
         if inside(name, folder) and cmd not in SELF_EXITING
     })
 
@@ -256,13 +250,33 @@ def checked_out_branches(repo):
 
 def orphan_process_rows(procs, worktree_roots):
     seen = set()
-    for pid, cmd, path in procs:
-        if pid in seen or cmd in SELF_EXITING:
+    for pid, cmd, fd, path in procs:
+        if pid in seen or fd != "cwd" or cmd in SELF_EXITING:
             continue
         under_root = any(inside(path, r) for r in worktree_roots)
         if under_root and not os.path.exists(path):
             seen.add(pid)
             yield "SAFE", f"process {pid} {cmd} · runs in deleted folder {path}"
+
+
+def configured_worktree_root(repo):
+    template = CONFIG.get("worktree_template") or ""
+    if "<name>" not in template:
+        return None
+    prefix = template.split("<name>", 1)[0].rstrip("/")
+    expanded = os.path.expanduser(
+        prefix.replace("<parent>", os.path.dirname(repo)).replace("<repo>", os.path.basename(repo))
+    )
+    if not expanded:
+        return None
+    resolved = os.path.realpath(expanded)
+    forbidden = {
+        "/",
+        os.path.realpath(os.path.expanduser("~")),
+        os.path.realpath(os.path.dirname(repo)),
+        os.path.realpath(repo),
+    }
+    return None if resolved in forbidden else resolved
 
 
 def report(args):
@@ -284,6 +298,9 @@ def report(args):
         rows += worktree_rows(repo, bases, prs, sessions, procs, not args.no_sizes, keep)
         rows += scratch_rows(repo)
         roots.add(os.path.realpath(os.path.join(os.path.dirname(repo), "worktrees")))
+        custom_root = configured_worktree_root(repo)
+        if custom_root:
+            roots.add(custom_root)
         roots.add(os.path.realpath(os.path.join(repo, ".scratch")))
     rows += orphan_process_rows(procs, roots)
     rows += ended_record_rows()
