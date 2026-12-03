@@ -56,6 +56,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assignments  # noqa: E402
 import config  # noqa: E402
 import fleet  # noqa: E402
 import inbox_state  # noqa: E402
@@ -201,7 +202,7 @@ def start_in(address: str, domain: str, cwd: str, label: str) -> None:
         send_bare_text(address, f"cd {shlex.quote(cwd)} && {shlex.join(program)}")
         if herdr_cfg["split_inbox"]:
             open_inbox_panel(address, split_inbox=herdr_cfg["split_inbox"], inbox_mode=effective["inbox"])
-        report_started(address, domain)
+        report_started(address, domain, cwd=cwd)
         return
     labels = terminal.get("labels") or {}
     if not labels.get("herdr.space"):
@@ -215,7 +216,7 @@ def start_in(address: str, domain: str, cwd: str, label: str) -> None:
     run(["hc", "rm", address])
     if herdr_cfg["split_inbox"]:
         open_inbox_panel(started["address"], split_inbox=herdr_cfg["split_inbox"], inbox_mode=effective["inbox"])
-    report_started(started["address"], domain)
+    report_started(started["address"], domain, cwd=cwd)
 
 
 def open_inbox_panel(address: str, *, split_inbox: bool | None = None, inbox_mode: str | None = None) -> None:
@@ -245,7 +246,46 @@ def open_inbox_panel(address: str, *, split_inbox: bool | None = None, inbox_mod
         print(f"The inbox panel was not opened beside terminal {address}: {error}. Typing /inbox in the session opens it.")
 
 
-def report_started(address: str, domain: str) -> None:
+def regroup_delegates(domain: str, coordinator_address: str, coordinator_session: str | None = None,
+                      cwd: str | None = None) -> list[str]:
+    """Bind the restarted coordinator to its domain and re-parent surviving delegates."""
+    assignments.save_coordinator(domain, {
+        "session": coordinator_session or "",
+        "runtime": "herdr",
+        "handle": {"address": coordinator_address},
+        "cwd": cwd or "",
+    })
+    by_session = {r["session"]: r for r in assignments.load_assignments(domain) if r.get("session")}
+    try:
+        agents = fleet.load_agents()
+    except CheckError:
+        return []
+    regrouped = []
+    for agent in agents:
+        address = agent.get("address")
+        if not address or address == coordinator_address or agent.get("role") == "coordinator":
+            continue
+        session = fleet.session_of(agent)
+        if agent.get("domain") != domain and session not in by_session:
+            continue
+        try:
+            subprocess.run(
+                ["hc", "label", address, f"fleet.parent={coordinator_address}", f"fleet.domain={domain}"],
+                capture_output=True, text=True, timeout=fleet.COMMAND_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        record = by_session.get(session)
+        if record is not None:
+            handle = dict(record.get("handle") or {})
+            handle["parent"] = coordinator_address
+            record["handle"] = handle
+            assignments.save_assignment(record)
+        regrouped.append(agent.get("name") or address)
+    return regrouped
+
+
+def report_started(address: str, domain: str, cwd: str | None = None) -> None:
     deadline = time.time() + SECONDS_TO_WAIT_FOR_START
     agent = None
     while time.time() < deadline:
@@ -259,6 +299,10 @@ def report_started(address: str, domain: str) -> None:
     session = fleet.session_of(agent)
     print(f"{domain} coordinator: new session {session[:8]} in terminal {address}, {agent['status']}, "
           f"Claude Code {fleet.claude_code_version(session)}")
+    regrouped = regroup_delegates(domain, address, session, cwd=cwd or agent.get("cwd"))
+    if regrouped:
+        noun = "delegate" if len(regrouped) == 1 else "delegates"
+        print(f"Regrouped {len(regrouped)} surviving {noun} under {address}: {', '.join(regrouped)}")
 
 
 def main() -> int:
@@ -329,7 +373,7 @@ def main() -> int:
             )
             if herdr_cfg["split_inbox"]:
                 open_inbox_panel(terminal["address"], split_inbox=herdr_cfg["split_inbox"], inbox_mode=effective["inbox"])
-            report_started(terminal["address"], domain)
+            report_started(terminal["address"], domain, cwd=cwd)
             return 0
 
         replacing = args.command == "restart" and bool(args.terminal)

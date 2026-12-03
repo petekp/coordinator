@@ -14,7 +14,7 @@ The [coordinator skill](https://github.com/petekp/coordinator) for Claude Code r
 
 When you install this layout, offer the person the inbox plugin too, unless `claude plugin list` already shows `inbox` or Claude Code isn't installed. On a yes, run `claude plugin marketplace add petekp/inbox` and then `claude plugin install inbox@inbox`. It takes effect in new Claude Code sessions, and in open ones after `/reload-plugins`. The plugin installs and updates its own Herdr panel. The first `/inbox` inside the Herdr app offers it, and the person presses Install. The right-hand panel in the picture above is that panel, on its Status view.
 
-The top row checks GitHub once a day for a newer version of this layout. Tell the person when you tell them what the mods run, and ask whether to keep the check. On a no, set `CHECK_FOR_UPDATES` to `false` in `mods/coordinator-topbar/main.js`. To update an installed copy, follow "Updating" at the end.
+The top row checks GitHub daily for layout updates. Tell the person what the mods run and ask whether to keep this check; on no, set `CHECK_FOR_UPDATES` to `false` in `mods/coordinator-topbar/main.js`. Update via "Updating" at the end.
 
 ## What you see
 
@@ -85,7 +85,7 @@ Sub-agents sit under their parent, one 26px row each, indented 39px.
 
 - Tree lines run down the left, 1.5px wide in `input`, with rounded corners.
 - Each row shows the program's 14px icon (in one color when tinted, otherwise as its picture), the name in 13.5px text, the inbox counts, and the status.
-- A blocked sub-agent shows a steady 7px dot in `blocked`, never the "Needs you" pill or the "!". Its questions go to its coordinator, and only the coordinator asks the person. The parent still takes the blocked sub-agent's place in Priority order.
+- A blocked sub-agent shows a steady 7px `blocked` dot, never "Needs you" or "!". Its questions go to its coordinator; the parent takes its Priority rank. After a restart, `fleet.parent` and `fleet.domain` regroup live delegates under the new coordinator.
 - The sub-agent on screen is drawn in `foreground` on the `raised` background. The others are `muted`.
 
 Tabs with no agent in them, such as a shell, have no agent row. They show in two places.
@@ -110,7 +110,7 @@ Cmd-K opens a popup near the top of the window. It is 560px wide and at most 80%
 
 - It has the `popover` background and 18px padding. At the top is "Go to an agent" in 15px semibold, with an "Esc" key label at the right in 11px `dim`.
 - Under it is a 36px search field with 9px corners and a 1px `accent` border on `background`. It has a 15px search icon and the placeholder "Go to an agent…".
-- Each agent is a 30px row with 8px corners. It shows the agent's tile, its name and inbox counts, its machine when remote, and its status.
+- Rows are 30px with 8px corners, showing tile, name, inbox counts, remote machine and status. Blocked or searched children show indented under their parent and focus or peek on select.
 - The selected row has the `hover` background. The agent on screen has `selected` when it isn't the selected row.
 - The list is at most 360px tall and scrolls past that.
 - With nothing to show, it says "No agent matches." or "No agents yet."
