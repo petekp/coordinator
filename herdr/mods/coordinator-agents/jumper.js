@@ -3,10 +3,10 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { agents, closeOverlay, props, run, terminals } from "herdr";
+import { agents, closeOverlay, panes, props, run, terminals } from "herdr";
 import { icon } from "./icon.js";
 import { LABEL, indexOf, palette } from "./colors.js";
-import { buildJumpRows } from "./grouping.js";
+import { buildJumpRowElement, buildJumpRows } from "./grouping.js";
 import { agentsWithWaitingAsIdle } from "./waiting.js";
 import { spaceTile } from "./tile.js";
 
@@ -33,19 +33,20 @@ export function jumpRowsFor(view, all, kidStatus, needsUser) {
   const every = agentsWithWaitingAsIdle(agents(), all);
   view.listed = new Map(every.map((a) => [a.address, a.status]));
   const agentByAddress = new Map(every.map((a) => [a.address, a]));
+  const paneByTerminal = new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p.pane]));
   const { list, nested } = view.ordered(all, false);
   const top = list.filter((a) => !nested.has(a.address));
   const names = view.names(every);
   return buildJumpRows({
     all, topAgents: top, namesByAddress: names, listedStatus: view.listed,
-    agentByAddress, filter: view.filter, kidStatusFn: kidStatus, needsUserFn: needsUser,
+    agentByAddress, paneByTerminal, filter: view.filter, kidStatusFn: kidStatus, needsUserFn: needsUser,
   });
 }
 
 export function jumpTo(view, r) {
   if (!r) return;
   closeOverlay(props().overlay);
-  if (r.hasPane) run("pane.focus", r.a?.pane ? { pane: r.a.pane } : { terminal: r.address });
+  if (r.hasPane) run("pane.focus", r.pane ? { pane: r.pane } : { terminal: r.address });
   else view.peek(r.address);
 }
 
@@ -66,37 +67,9 @@ export function renderJumper(view, t, { kidStatus, needsUser, zoom }) {
   if (selectedTop + JUMP_ROW_HEIGHT > view.scroll + height) view.scroll = selectedTop + JUMP_ROW_HEIGHT - height;
   const inView = (i) => !scrolls || ((i + 1) * JUMP_ROW_HEIGHT > view.scroll && i * JUMP_ROW_HEIGHT < view.scroll + height);
 
-  const row = (r, i) => {
-    const { a, name, address, isChild, hasPane, parentName, status } = r;
-    const selected = i === view.at;
-    const focusedRow = Boolean(a?.focused);
-    const labels = view.labelsOf.get(address);
-    const nameColor = focusedRow || needsUser(status, labels) || status === "blocked" ? t.foreground : t.muted;
-    const machine = address.includes("/") ? address.split("/")[0] : null;
-    const color = palette(t)[indexOf(labels?.[LABEL])];
-    const pic = isChild ? icon(r.t?.program, 13, nameColor, true) : null;
-    const hint = isChild ? (hasPane ? parentName : `${parentName} · peek`) : machine;
-    return h_flex()
-      .id(`jump-${address}`)
-      .pl(isChild ? 26 : 8)
-      .pr(8)
-      .h(JUMP_ROW_HEIGHT)
-      .flex_none()
-      .rounded(8)
-      .items_center()
-      .gap(isChild ? 7 : 9)
-      .when(focusedRow && !selected, (el) => el.bg(t.selected))
-      .when(selected, (el) => el.bg(t.hover))
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .on_click(() => jumpTo(view, r))
-      .when(scrolls, (el) => el.absolute().left(0).right(0).top(i * JUMP_ROW_HEIGHT - view.scroll))
-      .child(isChild
-        ? h_flex().gap(6).items_center().child(div().text_size(11).text_color(t.dim).child("└")).when(Boolean(pic), (el) => el.child(pic))
-        : spaceTile(t, { id: a.space, name: a.space_name, color }))
-      .child(view.nameCell(t, address, name, nameColor))
-      .when(Boolean(hint), (el) => div().flex_shrink(0).text_size(10).text_color(t.dim).child(hint))
-      .child(view.status(t, { status }));
+  const rowUi = {
+    h_flex, div, spaceTile, icon, view, t, scrolls,
+    rowHeight: JUMP_ROW_HEIGHT, needsUser, palette, indexOf, LABEL, onJump: jumpTo,
   };
 
   return v_flex()
@@ -142,5 +115,5 @@ export function renderJumper(view, t, { kidStatus, needsUser, zoom }) {
           view.at = Math.max(Math.ceil(view.scroll / JUMP_ROW_HEIGHT), Math.min(view.at, Math.floor((view.scroll + height) / JUMP_ROW_HEIGHT) - 1));
           cx.notify();
         }))
-        .children(rows.map((r, i) => (inView(i) ? row(r, i) : null)).filter(Boolean)));
+        .children(rows.map((r, i) => (inView(i) ? buildJumpRowElement(r, i, rowUi) : null)).filter(Boolean)));
 }

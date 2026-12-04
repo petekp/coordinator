@@ -61,6 +61,7 @@ import config  # noqa: E402
 import fleet  # noqa: E402
 import inbox_state  # noqa: E402
 from fleet import CheckError, run  # noqa: E402
+from regroup import regroup_delegates  # noqa: E402
 from restart_screen import READY, ends_with_ready, last_reply_text, prompt_box_content  # noqa: E402
 
 EXIT_COMMAND = "/exit"
@@ -246,45 +247,6 @@ def open_inbox_panel(address: str, *, split_inbox: bool | None = None, inbox_mod
         print(f"The inbox panel was not opened beside terminal {address}: {error}. Typing /inbox in the session opens it.")
 
 
-def regroup_delegates(domain: str, coordinator_address: str, coordinator_session: str | None = None,
-                      cwd: str | None = None) -> list[str]:
-    """Bind the restarted coordinator to its domain and re-parent surviving delegates."""
-    assignments.save_coordinator(domain, {
-        "session": coordinator_session or "",
-        "runtime": "herdr",
-        "handle": {"address": coordinator_address},
-        "cwd": cwd or "",
-    })
-    by_session = {r["session"]: r for r in assignments.load_assignments(domain) if r.get("session")}
-    try:
-        agents = fleet.load_agents()
-    except CheckError:
-        return []
-    regrouped = []
-    for agent in agents:
-        address = agent.get("address")
-        if not address or address == coordinator_address or agent.get("role") == "coordinator":
-            continue
-        session = fleet.session_of(agent)
-        if agent.get("domain") != domain and session not in by_session:
-            continue
-        try:
-            subprocess.run(
-                ["hc", "label", address, f"fleet.parent={coordinator_address}", f"fleet.domain={domain}"],
-                capture_output=True, text=True, timeout=fleet.COMMAND_TIMEOUT_SECONDS,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        record = by_session.get(session)
-        if record is not None:
-            handle = dict(record.get("handle") or {})
-            handle["parent"] = coordinator_address
-            record["handle"] = handle
-            assignments.save_assignment(record)
-        regrouped.append(agent.get("name") or address)
-    return regrouped
-
-
 def report_started(address: str, domain: str, cwd: str | None = None) -> None:
     deadline = time.time() + SECONDS_TO_WAIT_FOR_START
     agent = None
@@ -299,10 +261,12 @@ def report_started(address: str, domain: str, cwd: str | None = None) -> None:
     session = fleet.session_of(agent)
     print(f"{domain} coordinator: new session {session[:8]} in terminal {address}, {agent['status']}, "
           f"Claude Code {fleet.claude_code_version(session)}")
-    regrouped = regroup_delegates(domain, address, session, cwd=cwd or agent.get("cwd"))
+    regrouped, failed = regroup_delegates(domain, address, session, cwd=cwd or agent.get("cwd"))
     if regrouped:
         noun = "delegate" if len(regrouped) == 1 else "delegates"
         print(f"Regrouped {len(regrouped)} surviving {noun} under {address}: {', '.join(regrouped)}")
+    for name, addr, detail in failed:
+        print(f"Could not regroup {name} ({addr}): {detail}. Retry `hc label {addr} fleet.parent={address} fleet.domain={domain}`")
 
 
 def main() -> int:
@@ -327,6 +291,8 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        if args.command != "ask":
+            domain = assignments.validate_safe_id(args.domain, "domain")
         herd = fleet.Fleet()
         own_address = os.environ.get("HC_TERMINAL_ID")
         if args.command == "ask":
@@ -344,7 +310,6 @@ def main() -> int:
                       else f"{domain}: not asked: {(sent.stderr or sent.stdout).strip()[:200]}")
             return 0
 
-        domain = args.domain
         if args.command != "start":
             herd.backlog(domain)
         label = getattr(args, "name", None) or coordinator_name(domain)

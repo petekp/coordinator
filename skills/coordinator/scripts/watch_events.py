@@ -20,13 +20,16 @@ class HcEventStream:
         enabled: bool = True,
         backoff_base: float = 1.0,
         backoff_max: float = 30.0,
+        stable_seconds: float = 30.0,
     ) -> None:
         self.domain = domain
         self.enabled = enabled
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
+        self._stable_seconds = stable_seconds
         self._backoff = backoff_base
         self._next_connect_at = 0.0
+        self._connected_at: float | None = None
         self._proc: subprocess.Popen | None = None
         self._fd: int | None = None
         self._buf = bytearray()
@@ -34,6 +37,10 @@ class HcEventStream:
         self.needs_reconcile = False
         self._closed = False
         atexit.register(self.close)
+
+    def _maybe_reset_backoff(self, now: float) -> None:
+        if self._connected_at is not None and (now - self._connected_at) >= self._stable_seconds:
+            self._backoff = self._backoff_base
 
     @property
     def connected(self) -> bool:
@@ -47,10 +54,12 @@ class HcEventStream:
 
     def _drop_proc(self, now: float | None = None, *, backoff: bool = True) -> None:
         now = time.monotonic() if now is None else now
+        self._maybe_reset_backoff(now)
         proc, self._proc = self._proc, None
         self._fd = None
         self._buf.clear()
         self._snapshot_seen = False
+        self._connected_at = None
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -116,13 +125,14 @@ class HcEventStream:
             if not isinstance(parsed, dict):
                 return False, False
             self._snapshot_seen = True
-            self._backoff = self._backoff_base
+            self._connected_at = time.monotonic()
             self.needs_reconcile = True
             return True, True
         try:
             json.loads(text)
         except json.JSONDecodeError:
             return False, False
+        self._maybe_reset_backoff(time.monotonic())
         return True, True
 
     def ensure_connected(self, now: float | None = None) -> bool:
@@ -221,8 +231,9 @@ class HcEventStream:
             if eof:
                 self._drop_proc()
                 self.needs_reconcile = True
-                return True
-        return got_event or self.consume_reconcile()
+                return self.consume_reconcile()
+        reconcile = self.consume_reconcile()
+        return got_event or reconcile
 
     def close(self) -> None:
         self._closed = True

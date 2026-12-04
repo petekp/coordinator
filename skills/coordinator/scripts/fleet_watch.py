@@ -11,15 +11,14 @@ import sys
 import time
 
 AGENT_POLL_SECONDS = 5
-EVENT_RECONCILE_SECONDS = 15
 PR_POLL_SECONDS = 90
 GATHER_SECONDS = 15
 NON_URGENT_GAP_SECONDS = 600
 ALIVE_SECONDS = 600
 BLIND_SECONDS = 900
 COMMAND_TIMEOUT_SECONDS = 60
-OWNER_MISSES_BEFORE_GONE = 2
-NAME_MISSES_BEFORE_UNKNOWN = 2
+OWNER_GONE_SECONDS = AGENT_POLL_SECONDS
+NAME_UNKNOWN_SECONDS = AGENT_POLL_SECONDS
 URGENT = re.compile(r"^(ask|gone|unknown|owner|pr \S+ (merged|closed|checks failure|review changes_requested|not found))"
                     r"|^settled \S+ (blocked|error|idle|done)\b")
 STATE_SOURCE = "hc"
@@ -221,8 +220,8 @@ def main():
     backlog_ok_at = started_at
     github_failing_since = failures_carried_over(saved, started_at)
     clock = MacClock(saved.get("clock"))
-    owner_misses = 0
-    name_misses = {name: 0 for name in args.agent if not agents_seen.get(name, {}).get("present")}
+    owner_missing_since = None
+    name_missing_since = {name: None for name in args.agent if not agents_seen.get(name, {}).get("present")}
     agent_cache = AgentCache()
     state_saver = StateSaver(args.state)
     gh_failures = 0
@@ -265,17 +264,24 @@ def main():
                 agents_ok_at = time.time()
                 last_agents = agents
                 if args.owner:
-                    owner_misses = 0 if owner_present(agents, args.owner, owner_session) else owner_misses + 1
-                    if owner_misses >= OWNER_MISSES_BEFORE_GONE:
-                        return end("owner gone")
+                    if owner_present(agents, args.owner, owner_session):
+                        owner_missing_since = None
+                    else:
+                        if owner_missing_since is None:
+                            owner_missing_since = clock.read()
+                        elif clock.awake_seconds_since(owner_missing_since) >= OWNER_GONE_SECONDS:
+                            return end("owner gone")
                 ended = ended_delegates()
                 listed = set(named(agents))
-                for name in list(name_misses):
+                for name in list(name_missing_since):
                     if name in listed or was_ended(name, {}, ended):
-                        del name_misses[name]
-                    else:
-                        name_misses[name] += 1
-                never_listed = [name for name, misses in name_misses.items() if misses >= NAME_MISSES_BEFORE_UNKNOWN]
+                        del name_missing_since[name]
+                    elif name_missing_since[name] is None:
+                        name_missing_since[name] = clock.read()
+                never_listed = [
+                    name for name, since in name_missing_since.items()
+                    if since is not None and clock.awake_seconds_since(since) >= NAME_UNKNOWN_SECONDS
+                ]
                 if never_listed:
                     for name in never_listed:
                         print(f"no agent {name}", flush=True)
@@ -359,6 +365,7 @@ def main():
                 first_urgent_at = now
             wake_at = wake_time(first_event_at, first_urgent_at, last_wake_at)
             if wake_at is not None and now >= wake_at:
+                event_stream.close()
                 for line in events:
                     print(line, flush=True)
                 last_wake_at = now
@@ -376,8 +383,12 @@ def main():
             if now >= next_alive_at:
                 print("alive", flush=True)
                 next_alive_at = now + ALIVE_SECONDS
-            base_interval = EVENT_RECONCILE_SECONDS if event_stream.connected else AGENT_POLL_SECONDS
-            deadlines = [now + base_interval, next_pr_poll, next_alive_at]
+            deadlines = [now + AGENT_POLL_SECONDS, next_pr_poll, next_alive_at]
+            if owner_missing_since is not None:
+                deadlines.append(max(owner_missing_since, clock.mac_woke_at) + OWNER_GONE_SECONDS)
+            for since in name_missing_since.values():
+                if since is not None:
+                    deadlines.append(max(since, clock.mac_woke_at) + NAME_UNKNOWN_SECONDS)
             if wake_at is not None:
                 deadlines.append(wake_at)
             sleep_for = max(0.05, min(deadlines) - now)
