@@ -159,8 +159,9 @@ to a tab gives the tab's label as Herdr shows it, with
 `herdr-app do agent.focus '{"terminal":"<address>"}'` as a step that takes
 them there.
 Batch asks: collect them while work runs and present them in the next
-reply, most consequential first, five at most; the rest wait in Open. An ask
-a delegate is blocked on goes into the reply at once.
+reply, most consequential first, up to the configured `max_asks` cap
+(default 5); the rest wait in Open. An ask a delegate is blocked on goes
+into the reply at once.
 
 ## Delegate
 

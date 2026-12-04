@@ -102,13 +102,18 @@ def report_holds(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> tupl
                      *(f"  finding: {finding}" for finding in findings)]
 
 
+def _idle_phrase(hours: int) -> str:
+    return "a day" if hours == 24 else "1 hour" if hours == 1 else f"{hours} hours"
+
+
 def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
     effective = config.effective_config(domain)
     if domain in set(effective["keep_running"]):
         print(f"{domain} is in keep_running, so its delegates are not ended.")
         return 0
     inbox_enabled = effective["inbox"] != "off"
-    idle_window = dt.timedelta(hours=effective["idle_hours"])
+    idle_hours = effective["idle_hours"]
+    idle_window = dt.timedelta(hours=idle_hours)
     rows = []
     for member in herd.members_of(domain):
         agent = member["agent"]
@@ -124,9 +129,9 @@ def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
         held += [report_summary] if report_summary else []
         rows.append((since, name, member["task"], " and ".join(held)))
     if not rows:
-        print("No delegate of yours has been quiet for a day.")
+        print(f"No delegate of yours has been quiet for {_idle_phrase(idle_hours)}.")
         return 0
-    print(f"Quiet for a day or more: {len(rows)} of your delegates. End each with:")
+    print(f"Quiet for {_idle_phrase(idle_hours)} or more: {len(rows)} of your delegates. End each with:")
     for since, name, task, held in sorted(rows):
         relay = f"   {held}: relay first, then add --relayed" if held else ""
         print(f"  {THIS_SCRIPT} {name}   # [{task}] quiet {age(since, now)}{relay}")
@@ -170,7 +175,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
         raise Refused(f"no model response found in {name}'s transcript, so how long it has been quiet is unknown; "
                       "pass --now to end it anyway")
     if since is not None and now - since < idle_window and not end_now:
-        raise Refused(f"{name} responded {age(since, now)} ago, under a day; pass --now to end it anyway")
+        raise Refused(f"{name} responded {age(since, now)} ago, under {_idle_phrase(effective['idle_hours'])}; pass --now to end it anyway")
     if not relayed:
         refuse_unrelayed(herd, domain, agent, name, inbox_enabled=effective["inbox"] != "off")
 
@@ -203,7 +208,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
             path.unlink()
             raise CheckError(f"{name} still runs, so it was not ended: {error}")
         print(f"{name}'s session ended, but its terminal record stayed: {error}")
-    assignments.remove_assignment(record["session"])
+    assignments.remove_assignment(record["session"], expected_address=agent["address"])
     stopped = f" Its leftover tasks stopped with it ({agent['still_running']})." if agent.get("still_running") else ""
     print(f"ended {name}.{stopped} Its worktree, branch and item in the notes stay. Resume it with:\n"
           f"  {THIS_SCRIPT} --resume {name}")
@@ -222,7 +227,9 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
     effective = config.effective_config(domain)
     live = next((a for a in herd.agents if fleet.session_of(a) == record["session"]), None)
     if live is not None:
-        if assignments.find_assignment(session=record["session"]) is None:
+        existing = assignments.find_assignment(session=record["session"])
+        existing_addr = (existing.get("handle") or {}).get("address") if existing else None
+        if existing is None or existing_addr != live["address"]:
             rt_live = runtime.resolve_runtime(live.get("runtime") or record.get("runtime") or effective["runtime"])
             coordinator = herd.coordinator_of(domain)
             handle = {

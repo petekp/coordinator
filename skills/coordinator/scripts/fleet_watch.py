@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -179,8 +180,15 @@ def main():
         return 2
     signal.signal(signal.SIGTERM, print_stopped_and_exit)
     stop_waiting = declare_waiting()
-    effective = config.effective_config(args.domain)
-    github_off = effective["github"] == "off"
+    config_domain = args.domain
+    if not config_domain and args.owner:
+        try:
+            owner_term = fleet.terminal_or_none(args.owner)
+            config_domain = (owner_term.get("labels") or {}).get("fleet.domain") if owner_term else None
+        except Exception:
+            config_domain = None
+    effective = config.effective_config(config_domain)
+    github_off = effective["github"] == "off" or (effective["github"] == "auto" and shutil.which("gh") is None)
     inbox_enabled = effective["inbox"] != "off"
 
     saved = load(args.state) or {}
@@ -191,9 +199,10 @@ def main():
     domain_agents, domain_prs = set(), set()
     if args.domain:
         domain_agents = set(saved.get("watched_agents", []))
-        domain_prs = {slug_spec(spec, prs_seen) for spec in saved.get("watched_prs", [])} - {None}
-        for spec in domain_prs:
-            adopt_earlier_pr(prs_seen, spec)
+        if not github_off:
+            domain_prs = {slug_spec(spec, prs_seen) for spec in saved.get("watched_prs", [])} - {None}
+            for spec in domain_prs:
+                adopt_earlier_pr(prs_seen, spec)
     due_fired = saved.get("due_fired") if isinstance(saved.get("due_fired"), list) else []
     issues_seen = saved.get("issues") if isinstance(saved.get("issues"), dict) else {}
     later_reviewed = saved.get("later_reviewed") if isinstance(saved.get("later_reviewed"), dict) else {}
@@ -307,7 +316,9 @@ def main():
                 owned = []
                 if args.domain and last_agents is not None:
                     try:
-                        owned, backlog_text, inbox_text = domain_watch_sources(args.domain, last_agents)
+                        owned, backlog_text, inbox_text = domain_watch_sources(
+                            args.domain, last_agents, inbox_enabled=inbox_enabled
+                        )
                     except Exception:
                         owned = []
                     else:

@@ -14,9 +14,17 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
+
+
+class _ConfigDict(dict):
+    """Dict carrying its explicit top-level overrides for effective_config(base=...)."""
+    def __init__(self, data: dict, explicit_overrides: dict | None = None):
+        super().__init__(data)
+        self._explicit_overrides = explicit_overrides
 
 CONFIG_FILE = Path(os.environ.get("COORDINATOR_CONFIG") or Path.home() / ".config" / "coordinator" / "config.json").expanduser()
 DEFAULTS = {
@@ -167,8 +175,16 @@ def validate_config_dict(saved: dict, source: str = "<config>") -> dict:
     if "domains" in active:
         validated_domains = {}
         for dname, dvalue in active["domains"].items():
-            if not isinstance(dname, str) or not dname.strip():
-                raise ValueError(f"{source}: domain override names must be non-empty strings")
+            if (
+                not isinstance(dname, str)
+                or dname != dname.strip()
+                or "/" in dname
+                or "\\" in dname
+                or ".." in dname
+                or "\x00" in dname
+                or not re.match(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*\Z", dname)
+            ):
+                raise ValueError(f"{source}: domain override names must be safe single-component identifiers")
             validated_domains[dname] = _validate_layer(
                 dvalue, f"{source} domains.{dname}", allowed_keys=DOMAIN_OVERRIDE_KEYS, allow_aliases=False
             )
@@ -206,14 +222,15 @@ def _record_explicit_overrides(path: Path, active: dict) -> None:
     _EXPLICIT_OVERRIDES_BY_CONFIG[Path(path).expanduser()] = overrides
 
 
-def _apply_active_profile(validated: dict, path: Path) -> dict:
-    resolved = effective_config(domain=None, base=validated, config_path=Path(path).expanduser())
+def _apply_active_profile(validated: dict, path: Path, explicit: dict) -> _ConfigDict:
+    wrapped = _ConfigDict(validated, copy.deepcopy(explicit))
+    resolved = effective_config(domain=None, base=wrapped, config_path=Path(path).expanduser())
     for key, value in resolved.items():
-        validated[key] = copy.deepcopy(value)
-    return validated
+        wrapped[key] = copy.deepcopy(value)
+    return wrapped
 
 
-def load_config(path: Path = CONFIG_FILE) -> dict:
+def load_config(path: Path = CONFIG_FILE) -> _ConfigDict:
     """The user's settings over DEFAULTS (with active_profile applied). A missing file means every default."""
     path = Path(path).expanduser()
     try:
@@ -225,10 +242,10 @@ def load_config(path: Path = CONFIG_FILE) -> dict:
     active = _validate_layer(saved, str(path), allowed_keys=set(DEFAULTS), allow_aliases=True)
     validated = validate_config_dict(saved, str(path))
     _record_explicit_overrides(path, active)
-    return _apply_active_profile(validated, path)
+    return _apply_active_profile(validated, path, _EXPLICIT_OVERRIDES_BY_CONFIG[path])
 
 
-def save_config(raw_overrides: dict, path: Path = CONFIG_FILE) -> dict:
+def save_config(raw_overrides: dict, path: Path = CONFIG_FILE) -> _ConfigDict:
     """Validate raw overrides before atomically writing them to config.json."""
     active = _validate_layer(raw_overrides, str(path), allowed_keys=set(DEFAULTS), allow_aliases=True)
     validated = validate_config_dict(raw_overrides, str(path))
@@ -247,18 +264,16 @@ def save_config(raw_overrides: dict, path: Path = CONFIG_FILE) -> dict:
             tmp_path.unlink()
         raise
     _record_explicit_overrides(path, active)
-    return _apply_active_profile(validated, path)
+    return _apply_active_profile(validated, path, _EXPLICIT_OVERRIDES_BY_CONFIG[path])
 
 
 def effective_config(domain: str | None = None, base: dict | None = None, config_path: Path | None = None) -> dict:
     """Resolve DEFAULTS -> active profile -> top-level overrides -> domain overrides."""
     root = CONFIG if base is None else base
     resolved_path = Path(config_path or CONFIG_FILE).expanduser()
-    explicit_overrides = (
-        _EXPLICIT_OVERRIDES_BY_CONFIG.get(resolved_path)
-        if (base is None or config_path is not None)
-        else None
-    )
+    explicit_overrides = getattr(root, "_explicit_overrides", None)
+    if explicit_overrides is None and (base is None or config_path is not None):
+        explicit_overrides = _EXPLICIT_OVERRIDES_BY_CONFIG.get(resolved_path)
     merged = copy.deepcopy({k: v for k, v in DEFAULTS.items() if k not in PROFILE_DISALLOWED_KEYS})
 
     active_profile = root.get("active_profile")

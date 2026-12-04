@@ -33,7 +33,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from assignments import overlay_assignments
+from assignments import overlay_assignments, validate_safe_id
 from background_tasks import still_running
 from check_error import CheckError
 from claude_transcripts import (
@@ -434,7 +434,7 @@ def ended_records(domain: str | None = None) -> list[dict]:
 
 
 def ended_record_path(session_id: str) -> Path:
-    return ENDED_DIR / f"{session_id}.json"
+    return ENDED_DIR / f"{validate_safe_id(session_id, 'session')}.json"
 
 
 OPEN_PULL_REQUEST_NUMBERS = """query($q: String!, $cursor: String) {

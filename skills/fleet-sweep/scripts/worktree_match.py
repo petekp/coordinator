@@ -26,17 +26,23 @@ def _inside(path: str, folder: str, *, strict: bool = False) -> bool:
     return False
 
 
+def _forbidden_roots(repos: list[str]) -> set[str]:
+    forbidden = {os.path.realpath(os.path.expanduser("~"))} | FORBIDDEN_ROOTS
+    for repo in repos:
+        repo_abs = os.path.abspath(os.path.expanduser(repo))
+        forbidden.add(os.path.realpath(repo_abs))
+        for pv in _path_variants(os.path.dirname(repo_abs)):
+            forbidden.add(pv)
+    return forbidden
+
+
 def _template_regexes(repo: str, template: str) -> list[re.Pattern[str]]:
     if not template or "<name>" not in template:
         return []
-    forbidden = {os.path.realpath(os.path.expanduser("~")), os.path.realpath(repo)}
-    parent_raw = os.path.dirname(os.path.abspath(os.path.expanduser(repo)))
-    parent_variants = list(dict.fromkeys(_path_variants(parent_raw)))
-    for pv in parent_variants:
-        forbidden.add(pv)
-    forbidden |= FORBIDDEN_ROOTS
-
-    repo_name = os.path.basename(os.path.abspath(repo))
+    forbidden = _forbidden_roots([repo])
+    repo_abs = os.path.abspath(os.path.expanduser(repo))
+    parent_variants = list(dict.fromkeys(_path_variants(os.path.dirname(repo_abs))))
+    repo_name = os.path.basename(repo_abs)
     compiled: list[re.Pattern[str]] = []
     seen_patterns: set[str] = set()
     for parent in parent_variants:
@@ -52,7 +58,12 @@ def _template_regexes(repo: str, template: str) -> list[re.Pattern[str]]:
         for variant_prefix in _path_variants(prefix_clean or "/"):
             raw_joined = expanded.replace(prefix_clean, variant_prefix, 1) if prefix_clean else expanded
             parts = raw_joined.split("<name>")
-            pattern = "^" + "[^/]+".join(re.escape(part) for part in parts) + "(?:/.*)?$"
+            pattern = "^" + re.escape(parts[0]) + "(?P<name>[^/]+)"
+            for idx, part in enumerate(parts[1:], start=1):
+                pattern += re.escape(part)
+                if idx < len(parts) - 1:
+                    pattern += "(?P=name)"
+            pattern += "(?:/.*)?$"
             if pattern not in seen_patterns:
                 seen_patterns.add(pattern)
                 compiled.append(re.compile(pattern))
@@ -68,8 +79,14 @@ def is_deleted_coordinator_worktree(
     """True when `path` clearly belonged to a coordinator worktree or repo .scratch."""
     if not path:
         return False
+    forbidden = _forbidden_roots(repos)
     for known in known_paths:
-        if known and _inside(path, known, strict=False):
+        if not known:
+            continue
+        known_exp = os.path.expanduser(known)
+        if any(v in forbidden for v in _path_variants(known_exp)):
+            continue
+        if not os.path.exists(known_exp) and _inside(path, known_exp, strict=False):
             return True
     for repo in repos:
         repo_abs = os.path.abspath(os.path.expanduser(repo))

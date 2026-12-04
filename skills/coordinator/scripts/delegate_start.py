@@ -177,7 +177,7 @@ def main() -> int:
 
     try:
         herd = fleet.Fleet()
-        domain = herd.own_domain()
+        domain = assignments.validate_safe_id(herd.own_domain(), "domain")
         coordinator = herd.coordinator_of(domain)
         cwd = os.path.realpath(os.path.expanduser(args.cwd))
         brief = os.path.realpath(os.path.expanduser(args.brief)) if args.brief else None

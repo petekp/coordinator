@@ -199,6 +199,8 @@ def start_in(address: str, domain: str, cwd: str, label: str) -> None:
             raise Refused(f"terminal {address} is not at a shell prompt, so a command typed there would go to its program")
         run(["hc", "label", address, "fleet.role=coordinator", f"fleet.domain={domain}", *(f"{k}={v}" for k, v in pinned.items())])
         send_bare_text(address, f"cd {shlex.quote(cwd)} && {shlex.join(program)}")
+        if herdr_cfg["split_inbox"]:
+            open_inbox_panel(address, split_inbox=herdr_cfg["split_inbox"], inbox_mode=effective["inbox"])
         report_started(address, domain)
         return
     labels = terminal.get("labels") or {}
