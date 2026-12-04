@@ -107,6 +107,7 @@ def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
     if domain in set(effective["keep_running"]):
         print(f"{domain} is in keep_running, so its delegates are not ended.")
         return 0
+    inbox_enabled = effective["inbox"] != "off"
     idle_window = dt.timedelta(hours=effective["idle_hours"])
     rows = []
     for member in herd.members_of(domain):
@@ -116,7 +117,7 @@ def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
         since = quiet_since(agent, now)
         if since is None or now - since < idle_window:
             continue
-        items = len(inbox_state.inbox_items(agent))
+        items = len(inbox_state.inbox_items(agent)) if inbox_enabled else 0
         name = agent.get("name") or agent["address"]
         report_summary = report_holds(herd, domain, agent, name)[0]
         held = [f"its inbox holds {counted(items, 'item')}"] if items else []
@@ -134,10 +135,10 @@ def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
     return 0
 
 
-def refuse_unrelayed(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> None:
+def refuse_unrelayed(herd: fleet.Fleet, domain: str, agent: dict, name: str, *, inbox_enabled: bool = True) -> None:
     """Refuse while the delegate's inbox or report holds something to relay, listing all of it at once."""
     held = []
-    items = inbox_state.inbox_items(agent)
+    items = inbox_state.inbox_items(agent) if inbox_enabled else []
     if items:
         held += [f"{name}'s inbox holds {counted(len(items), 'item')}:", *(f"  {item}" for item in items)]
     held += report_holds(herd, domain, agent, name)[1]
@@ -171,19 +172,18 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
     if since is not None and now - since < idle_window and not end_now:
         raise Refused(f"{name} responded {age(since, now)} ago, under a day; pass --now to end it anyway")
     if not relayed:
-        refuse_unrelayed(herd, domain, agent, name)
+        refuse_unrelayed(herd, domain, agent, name, inbox_enabled=effective["inbox"] != "off")
 
     rt = runtime.resolve_runtime(agent.get("runtime") or effective["runtime"])
     slug, branch, _, _ = fleet.repo_of(agent["cwd"], herd.checkouts)
-    terminal_text = rt.read_output(agent, lines=80)
-    existing = assignments.find_assignment(
-        session=fleet.session_of(agent), name=agent.get("name"), address=agent.get("address")
-    ) or {}
+    session_id = fleet.session_of(agent)
+    terminal_text = rt.read_output(agent, lines=80, raw=True)
+    existing = (assignments.find_assignment(session=session_id) if session_id else None) or {}
     terminal_info = (fleet.terminal_or_none(agent["address"]) or {}) if rt.name == "herdr" else {}
     terminal_labels = terminal_info.get("labels") or {}
     tab_label = agent["tab_label"] or existing.get("tab_label") or f"{domain} [{task}]"
     record = dict(
-        name=name, task=task, domain=domain, tab_label=tab_label, session=fleet.session_of(agent),
+        name=name, task=task, domain=domain, tab_label=tab_label, session=session_id,
         program=agent["program"], brief=existing.get("brief") or agent.get("brief"),
         model=existing.get("model") or agent.get("model") or terminal_labels.get("fleet.model"),
         effort=existing.get("effort") or agent.get("effort") or terminal_labels.get("fleet.effort"),
@@ -219,7 +219,41 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
     path = fleet.ended_record_path(record["session"])
     if record["domain"] != domain:
         raise Refused(f"{name} is {record['domain']}'s delegate; only its own coordinator resumes it")
-    if any(fleet.session_of(a) == record["session"] for a in herd.agents):
+    effective = config.effective_config(domain)
+    live = next((a for a in herd.agents if fleet.session_of(a) == record["session"]), None)
+    if live is not None:
+        if assignments.find_assignment(session=record["session"]) is None:
+            rt_live = runtime.resolve_runtime(live.get("runtime") or record.get("runtime") or effective["runtime"])
+            coordinator = herd.coordinator_of(domain)
+            handle = {
+                "address": live["address"],
+                "space": live.get("space") or (coordinator.get("space") if coordinator else None),
+                "tab": live.get("tab"),
+                "parent": live.get("parent") or (coordinator.get("address") if coordinator else None),
+            }
+            try:
+                assignments.save_assignment({
+                    "name": record["name"],
+                    "domain": domain,
+                    "session": record["session"],
+                    "cwd": record["cwd"],
+                    "runtime": rt_live.name,
+                    "program": record.get("program") or fleet.CLAUDE,
+                    "task": record.get("task") or name,
+                    "brief": record.get("brief"),
+                    "model": record.get("model"),
+                    "effort": record.get("effort"),
+                    "tab_label": record.get("tab_label"),
+                    "handle": handle,
+                })
+            except (OSError, ValueError) as error:
+                raise CheckError(
+                    f"{name} is running in terminal {live['address']}, but could not repair assignment record: {error}. "
+                    f"Ended record stays at {path}"
+                ) from error
+            path.unlink()
+            print(f"{name}'s session is already running in terminal {live['address']}; repaired assignment and removed the ended record")
+            return 0
         path.unlink()
         print(f"{name}'s session is already running; the ended record was removed")
         return 0
@@ -231,7 +265,6 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
         print(cap.stdout + cap.stderr, end="")
         raise Refused("the cap check did not allow another working delegate")
 
-    effective = config.effective_config(domain)
     rt = runtime.resolve_runtime(effective["runtime"])
     coordinator = herd.coordinator_of(domain)
     if rt.name == "herdr" and not coordinator.get("space"):
@@ -267,20 +300,26 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
         raise CheckError(f"no agent showed in terminal {started.address} within {fleet.SECONDS_TO_WAIT_FOR_AGENT} "
                          f"seconds, so the ended record stays. It shows:\n{rt.read_output({'address': started.address})}\n"
                          f"Remove a finished terminal with `hc rm {started.address}` before trying again")
-    assignments.save_assignment({
-        "name": name,
-        "domain": domain,
-        "session": record["session"],
-        "cwd": record["cwd"],
-        "runtime": rt.name,
-        "program": record.get("program") or fleet.CLAUDE,
-        "task": task,
-        "brief": record.get("brief"),
-        "model": saved_model,
-        "effort": saved_effort,
-        "tab_label": tab_label,
-        "handle": started.handle,
-    })
+    try:
+        assignments.save_assignment({
+            "name": name,
+            "domain": domain,
+            "session": record["session"],
+            "cwd": record["cwd"],
+            "runtime": rt.name,
+            "program": record.get("program") or fleet.CLAUDE,
+            "task": task,
+            "brief": record.get("brief"),
+            "model": saved_model,
+            "effort": saved_effort,
+            "tab_label": tab_label,
+            "handle": started.handle,
+        })
+    except (OSError, ValueError) as error:
+        raise CheckError(
+            f"resumed {name} in terminal {started.address} (session {record['session']}), "
+            f"but could not save assignment record: {error}. Ended record stays at {path} so retrying --resume will repair it"
+        ) from error
     path.unlink()
     if not started.running:
         print(live_without_status.note(started.address))

@@ -121,7 +121,8 @@ def active_setup_block(domain: str) -> str:
     effective = config.effective_config(domain)
     summary = (
         f"Setup: runtime={effective['runtime']} · cap={effective['max_working_delegates']} "
-        f"· worktrees={effective['worktree_template']} · github={effective['github']} · inbox={effective['inbox']}"
+        f"· asks={effective['max_asks']} · worktrees={effective['worktree_template']} "
+        f"· github={effective['github']} · inbox={effective['inbox']}"
     )
     instr_path, instr_text = config.load_instructions(domain, cfg=effective)
     if not instr_text:

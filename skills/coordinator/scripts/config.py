@@ -111,7 +111,7 @@ def _validate_layer(raw: dict, source: str, *, allowed_keys: set[str], allow_ali
             continue
         if expected is not None and value is not None and type(value) is not expected:
             raise ValueError(f"{source}: {key} must be a JSON {expected.__name__}")
-        if default_val is not None and value is None and key not in ("delegate_env",):
+        if default_val is not None and value is None and not (key == "delegate_env" and allow_aliases):
             raise ValueError(f"{source}: {key} cannot be null")
         if key in STRING_LIST_KEYS:
             if not all(isinstance(item, str) for item in value):
@@ -140,7 +140,7 @@ def _validate_layer(raw: dict, source: str, *, allowed_keys: set[str], allow_ali
             for hkey, hval in value.items():
                 if type(hval) is not bool:
                     raise ValueError(f"{source}: herdr.{hkey} must be a JSON bool")
-        if key == "delegate_env":
+        if key == "delegate_env" and value is not None:
             for env_key, env_value in value.items():
                 if not isinstance(env_key, str) or not env_key or "=" in env_key or not isinstance(env_value, str):
                     raise ValueError(f"{source}: delegate_env must map non-empty variable names to strings")
@@ -203,11 +203,19 @@ def _record_explicit_overrides(path: Path, active: dict) -> None:
         if key in PROFILE_DISALLOWED_KEYS:
             continue
         overrides[key] = {} if key == "delegate_env" and value is None else copy.deepcopy(value)
-    _EXPLICIT_OVERRIDES_BY_CONFIG[Path(path)] = overrides
+    _EXPLICIT_OVERRIDES_BY_CONFIG[Path(path).expanduser()] = overrides
+
+
+def _apply_active_profile(validated: dict, path: Path) -> dict:
+    resolved = effective_config(domain=None, base=validated, config_path=Path(path).expanduser())
+    for key, value in resolved.items():
+        validated[key] = copy.deepcopy(value)
+    return validated
 
 
 def load_config(path: Path = CONFIG_FILE) -> dict:
-    """The user's settings over DEFAULTS. A missing file means every default."""
+    """The user's settings over DEFAULTS (with active_profile applied). A missing file means every default."""
+    path = Path(path).expanduser()
     try:
         saved = json.loads(path.read_text()) if path.is_file() else {}
     except (OSError, json.JSONDecodeError) as error:
@@ -216,8 +224,8 @@ def load_config(path: Path = CONFIG_FILE) -> dict:
         raise ValueError(f"{path} holds no JSON object")
     active = _validate_layer(saved, str(path), allowed_keys=set(DEFAULTS), allow_aliases=True)
     validated = validate_config_dict(saved, str(path))
-    _record_explicit_overrides(Path(path), active)
-    return validated
+    _record_explicit_overrides(path, active)
+    return _apply_active_profile(validated, path)
 
 
 def save_config(raw_overrides: dict, path: Path = CONFIG_FILE) -> dict:
@@ -239,13 +247,13 @@ def save_config(raw_overrides: dict, path: Path = CONFIG_FILE) -> dict:
             tmp_path.unlink()
         raise
     _record_explicit_overrides(path, active)
-    return validated
+    return _apply_active_profile(validated, path)
 
 
 def effective_config(domain: str | None = None, base: dict | None = None, config_path: Path | None = None) -> dict:
     """Resolve DEFAULTS -> active profile -> top-level overrides -> domain overrides."""
     root = CONFIG if base is None else base
-    resolved_path = Path(config_path or CONFIG_FILE)
+    resolved_path = Path(config_path or CONFIG_FILE).expanduser()
     explicit_overrides = (
         _EXPLICIT_OVERRIDES_BY_CONFIG.get(resolved_path)
         if (base is None or config_path is not None)
@@ -281,12 +289,14 @@ def effective_config(domain: str | None = None, base: dict | None = None, config
 
 
 def instructions_path(domain: str | None = None, config_path: Path = CONFIG_FILE, cfg: dict | None = None) -> Path:
-    """Where plain-English user instructions live for this setup/domain."""
+    """Where plain-English user instructions live for this setup/domain (relative paths resolve against config_path.parent)."""
     resolved = cfg if cfg is not None else effective_config(domain, config_path=config_path)
+    base_dir = Path(os.path.abspath(os.path.expanduser(str(config_path)))).parent
     custom = resolved.get("instructions_file")
     if custom:
-        return Path(custom).expanduser()
-    return Path(config_path).expanduser().parent / "instructions.md"
+        candidate = Path(custom).expanduser()
+        return Path(os.path.abspath(str(candidate if candidate.is_absolute() else (base_dir / candidate))))
+    return base_dir / "instructions.md"
 
 
 def load_instructions(domain: str | None = None, config_path: Path = CONFIG_FILE, cfg: dict | None = None) -> tuple[Path | None, str]:

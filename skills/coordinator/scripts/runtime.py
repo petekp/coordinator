@@ -62,7 +62,7 @@ class Runtime:
     def stop(self, agent: dict) -> None:
         raise NotImplementedError
 
-    def read_output(self, agent: dict, lines: int = 40) -> str:
+    def read_output(self, agent: dict, lines: int = 40, *, raw: bool = False) -> str:
         raise NotImplementedError
 
     def occupants(self, agent_programs: tuple[str, ...] = ("claude", "codex")) -> list[dict] | None:
@@ -138,7 +138,9 @@ class HerdrRuntime(Runtime):
     def stop(self, agent: dict) -> None:
         fleet.end_terminal(agent["address"])
 
-    def read_output(self, agent: dict, lines: int = 40) -> str:
+    def read_output(self, agent: dict, lines: int = 40, *, raw: bool = False) -> str:
+        if raw:
+            return fleet.run(["hc", "read", "--lines", str(lines), agent["address"]])
         return fleet.terminal_text(agent["address"], lines=lines)
 
     def occupants(self, agent_programs: tuple[str, ...] = ("claude", "codex")) -> list[dict] | None:
@@ -180,6 +182,7 @@ class HerdrRuntime(Runtime):
             labels = terminal.get("labels") or {}
             cwd = (terminal.get("foreground") or {}).get("cwd") or terminal.get("cwd")
             sessions.append({
+                "address": terminal.get("address") or listed["address"],
                 "name": terminal.get("name") or terminal["address"],
                 "tab": labels.get("where") or "no tab",
                 "cwd": os.path.realpath(cwd) if cwd else "",

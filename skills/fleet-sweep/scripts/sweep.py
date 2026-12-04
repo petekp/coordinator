@@ -40,11 +40,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 import assignments  # noqa: E402
 from config import CONFIG  # noqa: E402
 import runtime  # noqa: E402
-from ended import ended_record_rows, prune_ended  # noqa: E402
+from ended import ended_record_rows, ended_records, prune_ended  # noqa: E402
 from diskuse import scratch_rows, simulator_rows, size_mb  # noqa: E402
 from mainsync import fast_forward_row  # noqa: E402
 from parking import park_ignored, split_build_output, unpark  # noqa: E402
 from prs import branch_prs, is_ancestor, merged_heads, pr_summary, pull_requests, run  # noqa: E402
+from worktree_match import is_deleted_coordinator_worktree  # noqa: E402
 
 APP_WORKTREE_ROOTS = (
     os.path.expanduser("~/.codex/worktrees/"),
@@ -209,12 +210,16 @@ def worktree_row(repo, path, branch, bases, prs, sessions, procs, sizes, keep):
         verdict = "CLOSE" if finished else "KEEP"
     elif pids:
         verdict = "ASK"
+    elif finished and any(not s.get("cwd") for s in sessions):
+        verdict = "ASK"
     elif finished:
         verdict = "SAFE"
     else:
         verdict = "KEEP"
 
     notes = [pr_label or ("detached" if not branch else "base branch" if on_base else "no PR")]
+    if finished and not on_base and not any(inside(real, k) for k in keep) and not here and not pids and any(not s.get("cwd") for s in sessions):
+        notes.append("a live agent's working directory is unknown")
     if landed and not pr_state:
         notes.append("merged into base")
     if git_failed:
@@ -248,35 +253,21 @@ def checked_out_branches(repo):
     return {branch for _, branch in worktrees(repo)}
 
 
-def orphan_process_rows(procs, worktree_roots):
+def orphan_process_rows(procs, repos, known_paths=()):
     seen = set()
+    template = CONFIG.get("worktree_template") or ""
     for pid, cmd, fd, path in procs:
         if pid in seen or fd != "cwd" or cmd in SELF_EXITING:
             continue
-        under_root = any(inside(path, r) for r in worktree_roots)
-        if under_root and not os.path.exists(path):
+        if is_deleted_coordinator_worktree(path, repos, template, known_paths) and not os.path.exists(path):
             seen.add(pid)
             yield "SAFE", f"process {pid} {cmd} · runs in deleted folder {path}"
 
 
-def configured_worktree_root(repo):
-    template = CONFIG.get("worktree_template") or ""
-    if "<name>" not in template:
-        return None
-    prefix = template.split("<name>", 1)[0].rstrip("/")
-    expanded = os.path.expanduser(
-        prefix.replace("<parent>", os.path.dirname(repo)).replace("<repo>", os.path.basename(repo))
-    )
-    if not expanded:
-        return None
-    resolved = os.path.realpath(expanded)
-    forbidden = {
-        "/",
-        os.path.realpath(os.path.expanduser("~")),
-        os.path.realpath(os.path.dirname(repo)),
-        os.path.realpath(repo),
-    }
-    return None if resolved in forbidden else resolved
+def known_worktree_paths():
+    paths = {r["cwd"] for _, r in ended_records() if r.get("cwd")}
+    paths |= {r["cwd"] for r in assignments.load_assignments() if r.get("cwd")}
+    return paths
 
 
 def report(args):
@@ -285,9 +276,8 @@ def report(args):
     if sessions is None or procs is None:
         return refuse("hc ls or lsof failed, so no verdict is safe; run the report again")
     rows = []
-    roots = set()
-    for repo in args.repos:
-        repo = os.path.abspath(os.path.expanduser(repo))
+    repos = [os.path.abspath(os.path.expanduser(r)) for r in args.repos]
+    for repo in repos:
         bases = default_bases(repo, args.base)
         prs = pull_requests(repo) or {}
         keep = [os.path.realpath(os.path.expanduser(k)) for k in args.keep]
@@ -297,12 +287,7 @@ def report(args):
                 rows.append(moved)
         rows += worktree_rows(repo, bases, prs, sessions, procs, not args.no_sizes, keep)
         rows += scratch_rows(repo)
-        roots.add(os.path.realpath(os.path.join(os.path.dirname(repo), "worktrees")))
-        custom_root = configured_worktree_root(repo)
-        if custom_root:
-            roots.add(custom_root)
-        roots.add(os.path.realpath(os.path.join(repo, ".scratch")))
-    rows += orphan_process_rows(procs, roots)
+    rows += orphan_process_rows(procs, repos, known_worktree_paths())
     rows += ended_record_rows()
     if args.simulators:
         rows += simulator_rows()
@@ -371,6 +356,9 @@ def remove(args):
         return refuse(f"{len(dirty)} uncommitted files:\n" + "\n".join(dirty[:20]))
     if unsaved and not args.park:
         return refuse("commits on no remote or base branch; pass --park to keep the branch")
+    unknown_cwd = [s["name"] for s in sessions if not s.get("cwd")]
+    if unknown_cwd:
+        return refuse(f"live agent working directory unknown ({', '.join(unknown_cwd)}), so removing this worktree is not safe")
     if any(inside(s["cwd"], path) for s in sessions):
         return refuse("a Claude Code session still runs here; end its terminal first")
     pids = processes_inside(procs, path)

@@ -109,9 +109,10 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
         else:
             pull_requests[slug] = fetch_pull_requests(slug, now)
 
+    inbox_enabled = bool(args.inbox_store) or effective["inbox"] != "off"
     if args.inbox_store:
         saved_inbox = inbox_state.saved_inbox(Path(args.inbox_store))
-    elif effective["inbox"] == "off":
+    elif not inbox_enabled:
         saved_inbox = {}
     else:
         saved_inbox = inbox_state.saved_inbox(inbox_state.inbox_store())
@@ -123,12 +124,12 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
             dict(holder=holder, kind=item["kind"], ask=item["ask"], count=1,
                  since=dt.datetime.fromtimestamp(item["at"] / 1000, dt.timezone.utc))
             for item in (session["ledger"]["items"] if session else [])
-        ]
-        if not session and agent["inbox_asks"]:
+        ] if inbox_enabled else []
+        if inbox_enabled and not session and agent["inbox_asks"]:
             asks.append(dict(holder=holder, kind="ask", ask=status_line, count=agent["inbox_asks"], since=None))
         if agent["status"] == "blocked":
-            asks.insert(0, dict(holder=holder, kind="dialog", ask=status_line or "read its terminal", count=1, since=None))
-        elif status_line.startswith("! "):
+            asks.insert(0, dict(holder=holder, kind="dialog", ask=(status_line if inbox_enabled else "") or "read its terminal", count=1, since=None))
+        elif inbox_enabled and status_line.startswith("! "):
             asks.insert(0, dict(holder=holder, kind="stopped", ask=status_line, count=1, since=None))
         return asks
 

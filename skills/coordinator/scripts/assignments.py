@@ -105,12 +105,18 @@ def save_assignment(record: dict, state_dir: Path | str | None = None) -> Path:
 
 
 def load_assignments(domain: str | None = None, state_dir: Path | str | None = None, strict: bool = False) -> list[dict]:
-    """Load valid delegate assignment records. When strict is True, raise on unreadable or invalid files."""
+    """Load valid delegate assignment records. When strict is True, raise on unreadable directories or invalid files."""
     folder = delegates_dir(state_dir)
-    if not folder.is_dir():
+    try:
+        entries = sorted(Path(entry.path) for entry in os.scandir(folder) if entry.name.endswith(".json"))
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        if strict:
+            raise ValueError(f"cannot read delegate assignments directory {folder}: {error}") from error
         return []
     records = []
-    for path in sorted(folder.glob("*.json")):
+    for path in entries:
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
@@ -133,12 +139,10 @@ def find_assignment(
     address: str | None = None,
     state_dir: Path | str | None = None,
 ) -> dict | None:
-    """Find a live assignment by exact session, then name, then handle address."""
+    """Find a live assignment. When `session` is given, require an exact session match."""
     records = load_assignments(state_dir=state_dir)
     if session:
-        match = next((r for r in records if r["session"] == session), None)
-        if match is not None:
-            return match
+        return next((r for r in records if r["session"] == session), None)
     if name:
         match = next((r for r in records if r["name"] == name), None)
         if match is not None:

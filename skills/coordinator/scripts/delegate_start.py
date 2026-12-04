@@ -248,20 +248,26 @@ def main() -> int:
             raise CheckError(f"no agent showed in terminal {started.address} within {fleet.SECONDS_TO_WAIT_FOR_AGENT} "
                              f"seconds. It shows:\n{rt.read_output({'address': started.address})}\n"
                              f"Remove a finished terminal with `hc rm {started.address}` before trying again")
-        assignments.save_assignment({
-            "name": args.name,
-            "domain": domain,
-            "session": session,
-            "cwd": cwd,
-            "runtime": rt.name,
-            "program": fleet.CLAUDE,
-            "task": args.task,
-            "brief": brief_label,
-            "model": chosen_model,
-            "effort": chosen_effort,
-            "tab_label": tab_label,
-            "handle": started.handle,
-        })
+        try:
+            assignments.save_assignment({
+                "name": args.name,
+                "domain": domain,
+                "session": session,
+                "cwd": cwd,
+                "runtime": rt.name,
+                "program": fleet.CLAUDE,
+                "task": args.task,
+                "brief": brief_label,
+                "model": chosen_model,
+                "effort": chosen_effort,
+                "tab_label": tab_label,
+                "handle": started.handle,
+            })
+        except (OSError, ValueError) as error:
+            raise CheckError(
+                f"started {args.name} in terminal {started.address} (session {session}), "
+                f"but could not save assignment record: {error}"
+            ) from error
         if ended_record.exists():
             ended_record.unlink()
     except (CheckError, OSError, KeyError, ValueError, subprocess.TimeoutExpired) as error:

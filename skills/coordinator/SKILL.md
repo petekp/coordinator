@@ -64,9 +64,10 @@ leaves out.
 6. Arm the fleet watcher as fleet.md's Watch section says.
 7. Report: what finished, what waits on the user as self-contained asks,
    what is running, and what you take next. The asks include each `Ask:`
-   sentence in Open and each ask marked "open before restart". The five-ask
-   cap counts them with any new asks: raise the five most consequential,
-   and keep the rest in Open until one is answered.
+   sentence in Open and each ask marked "open before restart". The
+   configured `max_asks` cap (default 5, printed on `--resume`'s `Setup:`
+   line) counts them with any new asks: raise the most consequential up
+   to that cap, and keep the rest in Open until one is answered.
 
 After compaction, run `scripts/fleet_status.py --resume <domain>` and read
 all it prints, then run the fleet-sweep skill and arm the fleet watcher
@@ -228,15 +229,16 @@ Answer a question about the whole domain, such as "sitrep", "where are we"
 or "what is still open", from `scripts/fleet_status.py`, run that turn, as
 fleet.md's Status section says.
 
-**At most three delegates working at once.** A delegate is working when
+**At most `max_working_delegates` delegates working at once** (default 3,
+printed on `--resume`'s `Setup:` line). A delegate is working when
 `hc ls` shows it `working`. Start a delegate, or send one new work, only
-while fewer than three of yours are working; queue the rest in Open in
-order. When a slot opens, relay the user's answers first. A delegate that
+while fewer than that limit of yours are working; queue the rest in Open
+in order. When a slot opens, relay the user's answers first. A delegate that
 keeps working on its brief keeps its slot, so let it work.
 `scripts/delegate_cap.py` enforces this before each start and each message
 to a delegate. A working agent counts as yours when its terminal carries
 your `fleet.domain` label, or carries none and your notes name its session
-id. Keep each handle in Open until its task finishes. With three delegates
+id. Keep each handle in Open until its task finishes. While at the limit
 waiting on the user, start the next only after they clear one.
 
 ## Notes
