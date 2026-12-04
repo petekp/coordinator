@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildJumpRows, buildTree, effectiveParent } from "../herdr/mods/coordinator-agents/grouping.js";
+import { buildJumpRowElement, buildJumpRows, buildTree, effectiveParent } from "../herdr/mods/coordinator-agents/grouping.js";
 
 const needsUser = (status, labels) =>
   Boolean(labels?.["inbox.needs-you"] || labels?.["inbox.stop"]) ||
@@ -12,6 +12,38 @@ const kidStatus = (k, listed) => {
   const s = listed.get(k.address) ?? k.status;
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
+
+function makeFakeGpuiElement(tag, initialChildren = []) {
+  const node = {
+    tag,
+    props: {},
+    children: [...initialChildren],
+    clickHandler: null,
+    id(v) { this.props.id = v; return this; },
+    pl(v) { this.props.pl = v; return this; },
+    pr(v) { this.props.pr = v; return this; },
+    h(v) { this.props.h = v; return this; },
+    flex_none() { this.props.flex_none = true; return this; },
+    flex_shrink(v) { this.props.flex_shrink = v; return this; },
+    rounded(v) { this.props.rounded = v; return this; },
+    items_center() { this.props.items_center = true; return this; },
+    gap(v) { this.props.gap = v; return this; },
+    bg(v) { this.props.bg = v; return this; },
+    text_size(v) { this.props.text_size = v; return this; },
+    text_color(v) { this.props.text_color = v; return this; },
+    cursor_pointer() { this.props.cursor_pointer = true; return this; },
+    hover(fn) { fn(makeFakeGpuiElement("hover")); return this; },
+    absolute() { this.props.absolute = true; return this; },
+    left(v) { this.props.left = v; return this; },
+    right(v) { this.props.right = v; return this; },
+    top(v) { this.props.top = v; return this; },
+    on_click(fn) { this.clickHandler = fn; return this; },
+    child(c) { this.children.push(c); return this; },
+    // Faithful GPUI semantics: `.when(cond, fn)` replaces the element with `fn(this)`.
+    when(cond, fn) { return cond ? fn(this) : this; },
+  };
+  return node;
+}
 
 test("buildTree keeps native parent, regroups via fleet.parent and fleet.domain, avoids cycles and coordinator nesting", () => {
   const all = [
@@ -109,4 +141,86 @@ test("buildJumpRows surfaces blocked children on empty filter and all matching c
     needsUserFn: needsUser,
   });
   assert.deepEqual(searchDomain.map((r) => [r.address, r.isChild, r.hasPane, r.blocked]), [["t3", true, false, true]]);
+
+  // Pane lookup from panes() grants hasPane=true even when agentByAddress omits the child.
+  const paneOnlyChild = buildJumpRows({
+    all,
+    topAgents: [coord],
+    namesByAddress,
+    listedStatus,
+    agentByAddress: new Map([[coord.address, coord]]),
+    paneByTerminal: new Map([["t2", "pane-2"], ["t3", "pane-3"]]),
+    filter: "migrate",
+    kidStatusFn: kidStatus,
+    needsUserFn: needsUser,
+  });
+  assert.deepEqual(paneOnlyChild.map((r) => [r.address, r.hasPane, r.pane]), [["t3", true, "pane-3"]]);
+});
+
+test("buildJumpRowElement preserves row identity, click handler, name, hint, and status under GPUI .when()", () => {
+  const div = () => makeFakeGpuiElement("div");
+  const h_flex = () => makeFakeGpuiElement("h_flex");
+  const spaceTile = (_t, s) => makeFakeGpuiElement("spaceTile", [s.name]);
+  const icon = () => makeFakeGpuiElement("icon");
+  const t = { foreground: "#fff", muted: "#aaa", dim: "#666", selected: "#222", hover: "#333" };
+  let jumped = null;
+  const view = {
+    at: 0,
+    scroll: 0,
+    labelsOf: new Map([["t2", {}], ["studio/t9", {}]]),
+    nameCell: (_t, _addr, name) => makeFakeGpuiElement("nameCell", [name]),
+    status: (_t, { status }) => makeFakeGpuiElement("status", [status]),
+  };
+  const ui = {
+    h_flex, div, spaceTile, icon, view, t, scrolls: false, rowHeight: 30,
+    needsUser, palette: () => ["#111"], indexOf: () => 0, LABEL: "herdr.color",
+    onJump: (_v, r) => { jumped = r.address; },
+  };
+
+  const childRow = {
+    address: "t2", a: null, t: { program: null }, name: "fix auth",
+    isChild: true, hasPane: false, parentName: "Demo", status: "blocked",
+  };
+  const childEl = buildJumpRowElement(childRow, 0, ui);
+  assert.equal(childEl.tag, "h_flex");
+  assert.equal(childEl.props.id, "jump-t2");
+  assert.equal(typeof childEl.clickHandler, "function");
+  childEl.clickHandler();
+  assert.equal(jumped, "t2");
+  assert.equal(childEl.children[1].children[0], "fix auth");
+  assert.equal(childEl.children[2].children[0], "Demo · peek");
+  assert.equal(childEl.children[3].children[0], "blocked");
+
+  const remoteTopRow = {
+    address: "studio/t9", a: { focused: false, space: "s1", space_name: "Studio" }, t: {},
+    name: "Remote Coord", isChild: false, hasPane: true, parentName: null, status: "idle",
+  };
+  const remoteEl = buildJumpRowElement(remoteTopRow, 1, ui);
+  assert.equal(remoteEl.props.id, "jump-studio/t9");
+  assert.equal(remoteEl.children[1].children[0], "Remote Coord");
+  assert.equal(remoteEl.children[2].children[0], "studio");
+  assert.equal(remoteEl.children[3].children[0], "idle");
+});
+
+test("remote namespaces keep parents isolated by machine and reciprocal cycles remain visible in ordered()", () => {
+  const mixedMachines = [
+    { address: "t7", state: "live", parent: null, labels: { "fleet.role": "coordinator", "fleet.domain": "demo" } },
+    { address: "studio/t7", state: "live", parent: null, labels: { "fleet.role": "coordinator", "fleet.domain": "demo" } },
+    // Bare fleet.parent=t7 on studio/t8 resolves to studio/t7, NOT local t7; native studio/t7 also stays scoped.
+    { address: "studio/t8", state: "live", parent: "studio/t7", labels: { "fleet.parent": "t7", "fleet.domain": "demo" } },
+    // Domain fallback on studio/t9 goes to studio/t7, not local t7.
+    { address: "studio/t9", state: "live", parent: "studio/gone", labels: { "fleet.domain": "demo" } },
+  ];
+  assert.deepEqual(buildTree(mixedMachines, "t7"), []);
+  assert.deepEqual(buildTree(mixedMachines, "studio/t7").map((s) => s.t.address), ["studio/t8", "studio/t9"]);
+
+  // Reciprocal fleet.parent between two unpinned agents keeps one visible root in ordered().
+  const cyclic = [
+    { address: "a1", state: "live", parent: null, labels: { "fleet.parent": "a2" } },
+    { address: "a2", state: "live", parent: null, labels: { "fleet.parent": "a1" } },
+  ];
+  const nested = new Set(cyclic.flatMap((a) => buildTree(cyclic, a.address).map((s) => s.t.address)));
+  const visibleRoots = cyclic.filter((a) => !nested.has(a.address)).map((a) => a.address);
+  assert.deepEqual(visibleRoots, ["a1"]);
+  assert.deepEqual(buildTree(cyclic, "a1").map((s) => s.t.address), ["a2"]);
 });

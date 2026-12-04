@@ -32,14 +32,16 @@ class TestHcEventStream(unittest.TestCase):
 
     def test_stream_wakes_immediately_on_event_and_drains_bursts(self):
         arg_log = self.sb.root / "hc_events_args.json"
+        trigger = self.sb.root / "send_burst"
         self._write_py_hc(
-            "import json, sys, time\n"
+            "import json, os, sys, time\n"
             f"with open({str(arg_log)!r}, 'w') as f:\n"
             "    json.dump(sys.argv[1:], f)\n"
             "if sys.argv[1:2] == ['events']:\n"
             "    sys.stdout.write('{\"terminals\":[]}\\n')\n"
             "    sys.stdout.flush()\n"
-            "    time.sleep(0.15)\n"
+            f"    while not os.path.exists({str(trigger)!r}):\n"
+            "        time.sleep(0.01)\n"
             "    sys.stdout.write('{\"seq\":1}\\n{\"seq\":2}\\n')\n"
             "    sys.stdout.flush()\n"
             "    time.sleep(10)\n"
@@ -54,16 +56,78 @@ class TestHcEventStream(unittest.TestCase):
                 self.assertTrue(stream.connected)
                 self.assertLess(time.monotonic() - t0, 2.0)
 
+                trigger.write_text("go")
                 t1 = time.monotonic()
-                # Second wait wakes immediately when the 0.15s event burst arrives and drains both lines.
+                # Second wait wakes immediately when the burst arrives and drains both lines.
                 second = stream.wait(5.0)
                 self.assertTrue(second)
                 self.assertLess(time.monotonic() - t1, 2.0)
                 self.assertEqual(bytes(stream._buf), b"")
+                # Subsequent wait sees no leftover buffered event.
+                self.assertFalse(stream.wait(0.15))
                 self.assertEqual(json.loads(arg_log.read_text()), ["events", "--json", "--label", "fleet.domain=demo"])
         finally:
             stream.close()
         self.assertIsNone(stream._proc)
+
+    def test_stream_flapping_backoff_grows_and_eof_consumes_reconcile_once(self):
+        trigger = self.sb.root / "eof_now"
+        self._write_py_hc(
+            "import os, sys, time\n"
+            "if sys.argv[1:2] == ['events']:\n"
+            "    sys.stdout.write('{\"terminals\":[]}\\n')\n"
+            "    sys.stdout.flush()\n"
+            f"    while not os.path.exists({str(trigger)!r}):\n"
+            "        time.sleep(0.01)\n"
+            "    sys.exit(0)\n"
+        )
+        stream = watch_events.HcEventStream(domain="demo", backoff_base=0.2, backoff_max=2.0, stable_seconds=30.0)
+        try:
+            with mock.patch.dict(os.environ, self.sb.env()):
+                self.assertTrue(stream.wait(2.0))  # snapshot
+                trigger.write_text("eof")
+                self.assertTrue(stream.wait(2.0))  # EOF wakes once
+                self.assertFalse(stream.connected)
+                self.assertFalse(stream.needs_reconcile)
+                self.assertGreater(stream._backoff, 0.2)
+                # Next wait while backed off does not re-fire stale reconcile flag.
+                self.assertFalse(stream.wait(0.05))
+        finally:
+            stream.close()
+
+    def test_watcher_survives_fast_snapshot_while_starting_and_closes_stream_before_print_rules(self):
+        self.sb.write_notes("demo", "## Boundary\nStay.\n## Open\n")
+        coord = make_terminal("t1", None, "demo", "idle", role="coordinator")
+        # Return coordinator only first; later scans would have missed d1 if scan counts were used.
+        self.sb.write_stub("hc", f"echo {json.dumps(json.dumps({'terminals': [coord]}))}\n")
+        sub = self.sb.run_python(
+            "import sys, fleet_watch\n"
+            "from unittest import mock\n"
+            "closed_before_rules = []\n"
+            "class FakeStream:\n"
+            "    def __init__(self, **kw):\n"
+            "        self.connected = True\n"
+            "        self.closed = False\n"
+            "        self.waits = 0\n"
+            "    def wait(self, timeout):\n"
+            "        self.waits += 1\n"
+            "        return True\n"
+            "    def close(self):\n"
+            "        self.closed = True\n"
+            "stream = FakeStream()\n"
+            "def spy_rules(*a, **kw):\n"
+            "    closed_before_rules.append(stream.closed)\n"
+            "def wake(fe, fu, lw):\n"
+            "    return 0 if stream.waits >= 2 else None\n"
+            "with mock.patch.object(sys, 'argv', ['fleet_watch.py', '--domain', 'demo', '--agent', 'd1', '--owner', 't1']), \\\n"
+            "     mock.patch.object(fleet_watch, 'HcEventStream', return_value=stream), \\\n"
+            "     mock.patch.object(fleet_watch, 'wake_time', side_effect=wake), \\\n"
+            "     mock.patch.object(fleet_watch, 'print_rules', side_effect=spy_rules):\n"
+            "    rc = fleet_watch.main()\n"
+            "assert rc == 0, f'unexpected rc={rc}'\n"
+            "assert closed_before_rules == [True], closed_before_rules\n"
+        )
+        self.assertEqual(sub.returncode, 0, sub.stdout + sub.stderr)
 
     def test_stream_reconnects_after_eof_and_invalidates_cache(self):
         mode_file = self.sb.root / "mode"
@@ -221,6 +285,68 @@ esac
         coords = assignments.load_coordinators(state_dir=self.sb.state_dir)
         self.assertEqual(coords["demo"]["handle"]["address"], "t9")
         self.assertEqual(coords["demo"]["session"], "sess-coord-new")
+
+    def test_path_traversal_rejected_and_regroup_handles_notes_only_and_failures(self):
+        # Traversal domains & session IDs must be rejected before touching files outside state_dir.
+        with self.assertRaises(ValueError):
+            assignments.coordinator_path("../../escape", state_dir=self.sb.state_dir)
+        with self.assertRaises(ValueError):
+            assignments.assignment_path("../escape", state_dir=self.sb.state_dir)
+
+        repo = self.sb.root / "repo2"
+        repo.mkdir()
+        bad_start = self.sb.run_script(
+            COORD_SCRIPTS / "coordinator_restart.py", "start", "../../escape", "--cwd", str(repo), "--space", "sp1",
+            env_extra={"HOME": str(self.sb.root)},
+        )
+        self.assertEqual(bad_start.returncode, 2)
+        self.assertIn("invalid domain", bad_start.stderr)
+
+        # Notes-only delegate (no fleet.domain label) + failed hc label for second delegate.
+        self.sb.write_notes("demo", "# demo\n\n## Boundary\nOwns.\n\n## Open\n- task a: `sess-notes-only`\n- task b: `sess-b`\n")
+        d_notes = make_terminal("t3", "notes-kid", "demo", "idle")
+        del d_notes["labels"]["fleet.domain"]
+        del d_notes["labels"]["fleet.task"]
+        d_notes["foreground"] = {"pid": 4001, "argv": ["claude"]}
+        d_fail = make_terminal("t4", "fail-kid", "demo", "idle")
+        d_fail["foreground"] = {"pid": 4002, "argv": ["claude"]}
+        sess_dir = self.sb.root / ".claude" / "sessions"
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        (sess_dir / "4001.json").write_text(json.dumps({"sessionId": "sess-notes-only"}))
+        (sess_dir / "4002.json").write_text(json.dumps({"sessionId": "sess-b"}))
+
+        assignments.save_assignment({
+            "name": "fail-kid", "domain": "demo", "session": "sess-b", "cwd": str(repo),
+            "runtime": "herdr", "handle": {"address": "t4", "parent": "t1"},
+        }, state_dir=self.sb.state_dir)
+
+        self.sb.write_stub("hc", f"""
+case "$1" in
+  ls) echo '{{"terminals":[{{"address":"t3","agent":"claude-code","status":{{"state":"idle"}}}},{{"address":"t4","agent":"claude-code","status":{{"state":"idle"}}}}]}}' ;;
+  get)
+    if [ "$2" = "t3" ]; then echo '{json.dumps(d_notes)}'; else echo '{json.dumps(d_fail)}'; fi ;;
+  label)
+    if [ "$2" = "t4" ]; then echo "boom" >&2; exit 1; fi
+    exit 0 ;;
+esac
+""")
+        sub = self.sb.run_python(
+            "import json, regroup\n"
+            "regrouped, failed = regroup.regroup_delegates('demo', 't9', 'coord-s', cwd='.')\n"
+            "print(json.dumps({'regrouped': regrouped, 'failed': failed}))\n",
+            env_extra={"HOME": str(self.sb.root)},
+        )
+        self.assertEqual(sub.returncode, 0, sub.stderr)
+        res = json.loads(sub.stdout)
+        self.assertEqual(res["regrouped"], ["notes-kid"])
+        self.assertEqual(len(res["failed"]), 1)
+        self.assertEqual(res["failed"][0][1], "t4")
+        # Failed delegate must retain old parent t1!
+        unchanged = assignments.find_assignment(session="sess-b", state_dir=self.sb.state_dir)
+        self.assertEqual(unchanged["handle"]["parent"], "t1")
+        # update_assignment_parent refuses deleted or re-addressed handle.
+        self.assertFalse(assignments.update_assignment_parent("sess-b", "t99", "t9", state_dir=self.sb.state_dir))
+        self.assertFalse(assignments.update_assignment_parent("missing-sess", "t4", "t9", state_dir=self.sb.state_dir))
 
 
 if __name__ == "__main__":
