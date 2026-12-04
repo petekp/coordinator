@@ -214,6 +214,15 @@ test("remote namespaces keep parents isolated by machine and reciprocal cycles r
   assert.deepEqual(buildTree(mixedMachines, "t7"), []);
   assert.deepEqual(buildTree(mixedMachines, "studio/t7").map((s) => s.t.address), ["studio/t8", "studio/t9"]);
 
+  // Remote child with already-normalized local native parent nests under local t7, not studio/t7.
+  const crossMachineNative = [
+    { address: "t7", state: "live", parent: null, labels: {} },
+    { address: "studio/t7", state: "live", parent: null, labels: {} },
+    { address: "studio/t8", state: "live", parent: "t7", labels: {} },
+  ];
+  assert.deepEqual(buildTree(crossMachineNative, "studio/t7"), []);
+  assert.deepEqual(buildTree(crossMachineNative, "t7").map((s) => s.t.address), ["studio/t8"]);
+
   // Reciprocal fleet.parent between two unpinned agents keeps one visible root in ordered().
   const cyclic = [
     { address: "a1", state: "live", parent: null, labels: { "fleet.parent": "a2" } },

@@ -16,7 +16,7 @@ export function effectiveParent(terminal, liveAddresses, coordinatorByDomain) {
   const explicit = qualifyAddress(labels["fleet.parent"], machine);
   if (explicit && explicit !== terminal.address && liveAddresses.has(explicit)) return explicit;
 
-  const native = qualifyAddress(terminal?.parent, machine);
+  const native = terminal?.parent;
   if (native && native !== terminal.address && liveAddresses.has(native)) return native;
 
   const domain = labels["fleet.domain"];

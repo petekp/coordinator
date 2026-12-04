@@ -266,7 +266,10 @@ def report_started(address: str, domain: str, cwd: str | None = None) -> None:
         noun = "delegate" if len(regrouped) == 1 else "delegates"
         print(f"Regrouped {len(regrouped)} surviving {noun} under {address}: {', '.join(regrouped)}")
     for name, addr, detail in failed:
-        print(f"Could not regroup {name} ({addr}): {detail}. Retry `hc label {addr} fleet.parent={address} fleet.domain={domain}`")
+        if addr:
+            print(f"Could not regroup {name} ({addr}): {detail}. Retry `hc label {addr} fleet.parent={address} fleet.domain={domain}`")
+        else:
+            print(f"Could not regroup surviving delegates ({name}): {detail}")
 
 
 def main() -> int:

@@ -9,19 +9,15 @@ from check_error import CheckError
 import fleet
 
 
-def _member_agents(domain: str, by_session: dict[str, dict]) -> list[dict]:
-    agents = fleet.load_agents()
+def _member_agents(herd: fleet.Fleet, domain: str, by_session: dict[str, dict]) -> list[dict]:
     selected: dict[str, dict] = {}
-    try:
-        members = fleet.Fleet().members_of(domain)
-    except CheckError:
-        members = []
-    for member in members:
-        agent = member.get("agent")
-        address = (agent or {}).get("address")
-        if address and address not in selected:
-            selected[address] = agent
-    for agent in agents:
+    if domain in herd.backlogs:
+        for member in herd.members_of(domain):
+            agent = member.get("agent")
+            address = (agent or {}).get("address")
+            if address and address not in selected:
+                selected[address] = agent
+    for agent in herd.agents:
         address = agent.get("address")
         if not address or address in selected:
             continue
@@ -50,9 +46,10 @@ def regroup_delegates(
     })
     by_session = {r["session"]: r for r in assignments.load_assignments(domain) if r.get("session")}
     try:
-        candidates = _member_agents(domain, by_session)
+        herd = fleet.Fleet()
     except CheckError as error:
-        return [], [(domain, coordinator_address, str(error))]
+        return [], [(f"fleet inventory for {domain}", "", str(error))]
+    candidates = _member_agents(herd, domain, by_session)
 
     regrouped: list[str] = []
     failed: list[tuple[str, str, str]] = []
@@ -74,7 +71,9 @@ def regroup_delegates(
             failed.append((name, address, detail))
             continue
         session = fleet.session_of(agent)
-        if session:
-            assignments.update_assignment_parent(session, address, coordinator_address)
+        if session and session in by_session:
+            if not assignments.update_assignment_parent(session, address, coordinator_address):
+                failed.append((name, address, "assignment was concurrently ended or moved"))
+                continue
         regrouped.append(name)
     return regrouped, failed

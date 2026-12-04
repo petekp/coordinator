@@ -154,7 +154,7 @@ The 42px tab bar is hidden while the shown tab holds a pinned agent. It shows on
 ### The jumper
 
 - Cmd-K opens the jumper with the agent on screen selected. Pressing Cmd-K again closes it.
-- It lists top-level agents in the list's order. Sub-agents shown under a parent are left out.
+- It lists top-level agents in list order, plus blocked child delegates (or any matching children while filtering).
 - Typing filters by the agent's name or its space's name.
 - Up and Down move the selection and wrap at the ends. The mouse wheel scrolls the list, and the selection follows it.
 - Enter or a click focuses that agent's pane and closes the jumper. The Esc key, or a click on the "Esc" label, closes it.
@@ -316,7 +316,7 @@ This layout adds the rest.
 ## Done when
 
 - `herdr-app check` passes on each of `mods/coordinator-agents`, `mods/coordinator-spaces` and `mods/coordinator-topbar`.
-- With `LATEST_URL` set to a local HTTP address serving a file that holds `const LAYOUT_VERSION = 2;`, and `LATEST_KEY` set to an unused key such as `coordinator.latest.test`, that key gets version 2, the dot shows, and its popup's Copy puts the update line on the clipboard. `python3 -m http.server` can serve the file. The unused key starts empty, so the check runs at once and the real key keeps its day-long wait. Restore both constants afterward.
+- With `LATEST_URL` serving a file holding `const LAYOUT_VERSION = 4;`, and `LATEST_KEY` set to an unused key like `coordinator.latest.test`, that key gets version 4, the dot shows, and Copy puts the update line on the clipboard. Serve with `python3 -m http.server`, and restore both constants afterward.
 - `layout.switch {name: "coordinator"}` shows the layout, and `herdr-app status` lists no errors.
 - While the installed copy is current, the top row shows only the search and sidebar toggle buttons.
 - Right-clicking an agent and choosing Pin to the top moves it under Pinned. `hc get <terminal>` shows `herdr.pinned` in its labels.
