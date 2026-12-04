@@ -267,20 +267,22 @@ def main():
                     if owner_present(agents, args.owner, owner_session):
                         owner_missing_since = None
                     else:
+                        mono_now = time.monotonic()
                         if owner_missing_since is None:
-                            owner_missing_since = clock.read()
-                        elif clock.awake_seconds_since(owner_missing_since) >= OWNER_GONE_SECONDS:
+                            owner_missing_since = mono_now
+                        elif mono_now - owner_missing_since >= OWNER_GONE_SECONDS:
                             return end("owner gone")
                 ended = ended_delegates()
                 listed = set(named(agents))
+                mono_now = time.monotonic()
                 for name in list(name_missing_since):
                     if name in listed or was_ended(name, {}, ended):
                         del name_missing_since[name]
                     elif name_missing_since[name] is None:
-                        name_missing_since[name] = clock.read()
+                        name_missing_since[name] = mono_now
                 never_listed = [
                     name for name, since in name_missing_since.items()
-                    if since is not None and clock.awake_seconds_since(since) >= NAME_UNKNOWN_SECONDS
+                    if since is not None and mono_now - since >= NAME_UNKNOWN_SECONDS
                 ]
                 if never_listed:
                     for name in never_listed:
@@ -384,11 +386,13 @@ def main():
                 print("alive", flush=True)
                 next_alive_at = now + ALIVE_SECONDS
             deadlines = [now + AGENT_POLL_SECONDS, next_pr_poll, next_alive_at]
-            if owner_missing_since is not None:
-                deadlines.append(max(owner_missing_since, clock.mac_woke_at) + OWNER_GONE_SECONDS)
-            for since in name_missing_since.values():
-                if since is not None:
-                    deadlines.append(max(since, clock.mac_woke_at) + NAME_UNKNOWN_SECONDS)
+            if agents is not None:
+                mono_now = time.monotonic()
+                if owner_missing_since is not None:
+                    deadlines.append(now + max(0.0, OWNER_GONE_SECONDS - (mono_now - owner_missing_since)))
+                for since in name_missing_since.values():
+                    if since is not None:
+                        deadlines.append(now + max(0.0, NAME_UNKNOWN_SECONDS - (mono_now - since)))
             if wake_at is not None:
                 deadlines.append(wake_at)
             sleep_for = max(0.05, min(deadlines) - now)
