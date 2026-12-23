@@ -2,7 +2,7 @@
 // Pure: `hand` is what the person folded by hand, a map from a row's fold key to true (every
 // child shown) or false (none shown).
 
-import { below, pathTo } from "./projects.js";
+import { areInOneGroup, below, canLead, canSwap, pathTo } from "./projects.js";
 
 export { below };
 
@@ -72,6 +72,36 @@ export function openTo(project, id, hand) {
 // The row to mark as on screen: the session's own, or the one that hides it.
 export function shownRow(rows, id) {
   return rows.find((r) => r.node.id === id) ?? rows.find((r) => r.hidden.some((n) => n.id === id)) ?? null;
+}
+
+// Where a dragged row lands when it is dropped on another, or null where it can't go. `over` is
+// the row to draw the line on: `isAfter` puts it below that row, else above.
+// A drop never changes which session leads. "Make lead" does that.
+export function dropPlace(from, to, hand) {
+  if (from.node.id === to.node.id) return null;
+  const isProject = from.depth === 0;
+  const target = isProject ? to.project : to.node;
+  if (isProject ? !canSwap(from.project, to.project) : !canSwapSessions(from, to)) return null;
+  const isAfter = isProject ? target.index > from.project.index : target.tabIndex > from.node.tabIndex;
+  const rows = rowsOf(to.project, hand);
+  const first = rows.findIndex((r) => r.node === (isProject ? to.project.lead : to.node));
+  const next = rows.findIndex((r, i) => i > first && r.depth <= rows[first].depth);
+  const last = next < 0 ? rows.length - 1 : next - 1;
+  return {
+    over: rows[isAfter ? last : first].node.id,
+    isAfter,
+    command: isProject ? "space.move" : "tab.move",
+    args: isProject ? { id: from.project.id, index: target.index } : { id: from.node.tab, index: target.tabIndex },
+  };
+}
+
+function canSwapSessions(from, to) {
+  if (from.project.id !== to.project.id) return false;
+  const parentId = (row) => pathTo(row.project, row.node.id)?.at(-1)?.id;
+  const areSiblings = to.depth > 0 && parentId(from) === parentId(to) && areInOneGroup(from.node, to.node);
+  const haveOwnTabs = Boolean(from.node.tab && to.node.tab) && from.node.tab !== to.node.tab;
+  const wouldLead = to.node.tabIndex < to.project.lead.tabIndex && canLead(from.project, from.node.id);
+  return areSiblings && haveOwnTabs && !wouldLead;
 }
 
 export const waits = (node) => node.needs > 0 || node.status === "blocked" || Boolean(node.stop);

@@ -82,6 +82,8 @@ function pickLead(nodes, parentOf) {
 // The order under a session: its sessions, then its shells, then its coordinators.
 const KID_ORDER = { session: 0, shell: 1, tab: 1, coordinator: 2 };
 
+export const areInOneGroup = (a, b) => KID_ORDER[a.kind] === KID_ORDER[b.kind];
+
 function linkKids(nodes, lead, parentOf) {
   for (const node of nodes) node.kids = [];
   for (const node of nodes) if (node !== lead) (parentOf.get(node.id) ?? lead).kids.push(node);
@@ -168,5 +170,5 @@ export function findNode(projects, id) {
   return null;
 }
 
-// Where a project may be dropped: on another project on the same Mac.
+// Where a project may be dropped: on another project on the same machine.
 export const canSwap = (a, b) => a.id !== b.id && a.machine === b.machine;

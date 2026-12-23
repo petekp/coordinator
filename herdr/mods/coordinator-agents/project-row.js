@@ -7,6 +7,8 @@ import { settings } from "herdr";
 import { INBOX_COUNTS } from "./inbox-labels.js";
 import { dotsTile, markElement } from "./project-marks.js";
 import { questions, rowMark, tileMarks, waits } from "./project-rows.js";
+import { openRowMenu } from "./row-menu.js";
+import { openSessionMenu } from "./start-menus.js";
 import { spaceTile } from "./tile.js";
 
 const ROW_HEIGHT = 34;
@@ -64,6 +66,15 @@ function projectTile(t, list, row, isPointed) {
       : marks.length ? dotsTile(t, project, marks) : spaceTile(t, project, 20));
 }
 
+// `open` gets how far down the window the press was, since a click does not say.
+export function plusButton(t, list, id, tip, open) {
+  return h_flex().id(id).flex_none().items_center().justify_center().text_color(t.dim).cursor_pointer()
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+    .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); list.pressedAt = e.position.y; })
+    .on_click((_e, cx) => { cx.stop_propagation(); open(list.pressedAt); })
+    .child(svg("mods/workspace-chrome/plus.svg").size(13));
+}
+
 function treeLines(t, isLast) {
   const stroke = () => div().absolute().left(GUIDE_LEFT).top(0).border_color(t.input);
   const arm = stroke().h(GUIDE_MIDDLE).w(GUIDE_ARM).border_b(GUIDE_STROKE);
@@ -84,7 +95,8 @@ function nameCell(t, list, row, name, indent, width) {
 
 // `isOn`: the row on screen, or the one that hides it. `width`: the room the row has.
 // `card`: the key of the card that pointing at the row opens, if it has one.
-export function projectRow(t, list, row, { isOn, width, card = null }) {
+// `canDrag`: the row can be dragged to a new place.
+export function projectRow(t, list, row, { isOn, width, card = null, canDrag = false }) {
   const { node, project, depth, isLined } = row;
   const isLead = depth === 0;
   const isPointed = list.pointed === node.id;
@@ -108,9 +120,12 @@ export function projectRow(t, list, row, { isOn, width, card = null }) {
       list.point(node.id, hovered, cx);
       if (card) list.keepCard(card, hovered, cx);
     })
-    .on_click((_e, cx) => list.open(project, node, cx))
+    .on_click((_e, cx) => { if (list.drag.takeClick()) list.open(project, node, cx); })
+    .on_mouse_down("right", () => openRowMenu(row))
+    .when(canDrag, (el) => list.drag.attach(el, t, row))
     .when(isLined, (el) => el.children(treeLines(t, row.isLastLined)))
     .when(isLead, (el) => el.child(projectTile(t, list, row, isPointed)))
     .child(nameCell(t, list, row, isLead ? project.name : node.name, indent, width))
+    .when(isLead && isPointed, (el) => el.child(plusButton(t, list, `add-${project.id}`, "New session or shell", (y) => openSessionMenu(project, y)).size(20).rounded(5)))
     .child(markElement(t, rowMark(node, isLead, row.hidden), { id: node.id, stop: node.stop }));
 }

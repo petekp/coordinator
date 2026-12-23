@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildProjects, canLead, canSwap } from "../herdr/mods/coordinator-agents/projects.js";
 import {
-  openTo, projectBeside, projectMark, questions, rowAt, rowMark, rowsOf, sessionOrder, shownRow, tileMarks, toggleCount, toggleProject,
+  dropPlace, openTo, projectBeside, projectMark, questions, rowAt, rowMark, rowsOf, sessionOrder, shownRow, tileMarks, toggleCount, toggleProject,
 } from "../herdr/mods/coordinator-agents/project-rows.js";
 
 const CLAUDE = { key: "claude", name: "Claude Code", agent: true, shell: false };
@@ -257,7 +257,35 @@ test("stepping between sessions follows the list and skips shells and sessions w
   assert.deepEqual(sessionOrder(projects), ["chief", "scout", "web", "fix", "app", "boss"]);
 });
 
-test("projects trade places only on the same Mac", () => {
+const rowOf = (project, id) => rowsOf(project, new Map()).find((r) => r.node.id === id);
+
+test("a dragged project lands before or after another one on its machine", () => {
+  const [a, b, far] = world([
+    { id: "a", tabs: [{ address: "one" }] },
+    { id: "b", tabs: [{ address: "boss", labels: coordinator() }, { address: "crew", labels: coordinator({ "fleet.parent": "boss" }) }] },
+    { id: "far/c", machine: "far", tabs: [{ address: "far/two" }] },
+  ]);
+  const down = dropPlace(rowOf(a, "one"), rowOf(b, "boss"), new Map());
+  assert.deepEqual(down, { over: "crew", isAfter: true, command: "space.move", args: { id: "a", index: 2 } });
+  const up = dropPlace(rowOf(b, "boss"), rowOf(a, "one"), new Map());
+  assert.deepEqual(up, { over: "one", isAfter: false, command: "space.move", args: { id: "b", index: 1 } });
+  assert.equal(dropPlace(rowOf(a, "one"), rowOf(far, "far/two"), new Map()), null);
+});
+
+test("a dragged session lands only among its siblings, and never takes the lead", () => {
+  const project = studio();
+  const place = dropPlace(rowOf(project, "app"), rowOf(project, "web"), new Map());
+  assert.deepEqual(place, { over: "web", isAfter: false, command: "tab.move", args: { id: "tab-app", index: 1 } });
+  assert.equal(dropPlace(rowOf(project, "app"), rowOf(project, "chief"), new Map()), null);
+  const [flat] = world([{ id: "flat", tabs: [{ address: "notes", shell: true }, { address: "plan" }, { address: "draft" }, { address: "logs", shell: true }] }]);
+  const open = toggleCount(flat, flat.lead, new Map());
+  const flatRow = (id) => rowsOf(flat, open).find((r) => r.node.id === id);
+  assert.equal(flat.lead.id, "plan");
+  assert.equal(dropPlace(flatRow("draft"), flatRow("tab-notes"), open), null);
+  assert.equal(dropPlace(flatRow("tab-logs"), flatRow("tab-notes"), open).args.index, 1);
+});
+
+test("projects trade places only on the same machine", () => {
   const [a, b, far] = world([{ id: "a" }, { id: "b" }, { id: "far/c", machine: "far" }]);
   assert.equal(canSwap(a, b), true);
   assert.equal(canSwap(a, far), false);

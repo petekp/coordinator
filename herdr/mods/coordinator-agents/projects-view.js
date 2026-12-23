@@ -3,13 +3,18 @@
 
 import { Background, div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
-import { agents, focused, panes, run, spaces, terminals, theme } from "herdr";
+import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
 import { markElement } from "./project-marks.js";
-import { projectRow } from "./project-row.js";
+import { OtherMachines } from "./project-machines.js";
+import { plusButton, projectRow } from "./project-row.js";
 import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, waits } from "./project-rows.js";
 import { buildProjects, findNode } from "./projects.js";
+import { RowDrag } from "./row-drag.js";
+import { RowMenu, openRowMenu } from "./row-menu.js";
 import { narrow, sidebarWidth, toggleSidebar } from "./sidebar.js";
+import { ProjectMenu, SessionMenu, openProjectMenu } from "./start-menus.js";
+import { programsOn } from "./start-programs.js";
 import { spaceTile } from "./tile.js";
 
 const FOLDS = "projects.folds";
@@ -17,8 +22,17 @@ const CARD_CLOSE_MS = 300;
 const LIST_PADDING = 8;
 const FADE_HEIGHT = 28;
 
+const MENUS = { session: SessionMenu, project: ProjectMenu, row: RowMenu };
+
+// The sidebar's list, or one of its popup menus when the props name one.
 export function initProjects(view, cx) {
-  view.projects = new ProjectsList(view, cx);
+  const menu = props().menu;
+  if (!menu) {
+    view.projects = new ProjectsList(view, cx);
+    return;
+  }
+  const shown = new MENUS[menu.kind](menu, cx);
+  view.projects = { render: () => shown.render(theme()) };
 }
 
 function savedFolds() {
@@ -35,8 +49,11 @@ export function openNode(project, node) {
 }
 
 class ProjectsList {
-  constructor(view) {
+  constructor(view, cx) {
     this.view = view;
+    this.machines = new OtherMachines(cx);
+    this.drag = new RowDrag(this);
+    programsOn(null);
     this.scroll = ScrollHandle.new();
     // Rows the person opened or folded by hand. See project-rows.js.
     this.hand = savedFolds();
@@ -129,6 +146,7 @@ class ProjectsList {
       .child(div().relative().flex_1().min_h(0)
         .child(v_flex().id("projects-list").size_full().px(LIST_PADDING).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
           .on_scroll_wheel((_e, cx) => cx.notify())
+          .on_mouse_up("left", (_e, cx) => { this.drag.clear(); cx.notify(); })
           .on_size_change((_size, cx) => cx.notify())
           .children(items))
         .when(this.hasMoreBelow(), (el) => el.child(this.fade(t))))
@@ -148,7 +166,8 @@ class ProjectsList {
   header(t, isRail) {
     return h_flex().h(32).flex_none().items_center()
       .when(!isRail, (el) => el.pl(16).pr(10).child(div().flex_1().text_size(11.5).text_color(t.dim).child("Projects")))
-      .when(isRail, (el) => el.justify_center());
+      .when(isRail, (el) => el.justify_center())
+      .child(plusButton(t, this, "new-project", "New project", openProjectMenu).size(26).rounded(6));
   }
 
   widen(t) {
@@ -169,11 +188,13 @@ class ProjectsList {
       for (const row of rows) {
         if (row === on) shownAt = items.length;
         const card = row.hidden.some(waits) ? waitingCard(row) : null;
-        items.push(projectRow(t, this, row, { isOn: row === on, width, card })
+        items.push(projectRow(t, this, row, { isOn: row === on, width, card, canDrag: true })
           .when(Boolean(card), (el) => el.child(besideRow(t, this, row))));
       }
       isAfterOpenProject = rows.length > 1;
     }
+    const machines = this.machines.rows(t);
+    if (machines.length) items.push(div().h(8).flex_none(), ...machines);
     return { items, shownAt };
   }
 
@@ -186,10 +207,11 @@ class ProjectsList {
       .hover((s) => s.bg(holdsScreen(project) ? t.selected : t.hover))
       .on_hover((hovered, cx) => this.keepCard(projectCard(project), hovered, cx))
       .on_click((_e, cx) => this.open(project, project.lead, cx))
+      .on_mouse_down("right", () => openRowMenu({ project, node: project.lead, depth: 0 }))
       .child(div().w(13).flex_none())
       .child(spaceTile(t, project, 20))
       .child(markElement(t, projectMark(project)))
       .child(besideTile(t, this, project, onScreen)));
-    return { items, shownAt: projects.findIndex(holdsScreen) };
+    return { items: [...items, ...this.machines.railRows(t)], shownAt: projects.findIndex(holdsScreen) };
   }
 }
