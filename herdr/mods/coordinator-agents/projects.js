@@ -22,8 +22,10 @@ function statusOf(raw) {
 function makeNode(fields) {
   const labels = fields.labels ?? {};
   return {
-    tab: null, tabIndex: Infinity, pane: null, terminal: null, program: null, status: "rest",
+    tab: null, tabIndex: Infinity, pane: null, terminal: null, program: null,
     ...fields,
+    status: statusOf(fields.status),
+    hasError: fields.status === "error",
     labels,
     needs: countOf(labels["inbox.needs-you"]),
     findings: countOf(labels["inbox.findings"]),
@@ -57,7 +59,7 @@ function nodesInTabs(space, { agentsByTab, panesByTab, leads, terminalOf, names 
         const kind = isCoordinatorLabel(terminal.labels) ? "coordinator" : "session";
         const given = givenName(tab, inPanes.find((p) => p.pane === a.pane), a.program, found.length === 1);
         const name = subRowName(given ? { ...terminal, name: given } : terminal, names.has(a.address) ? names : new Map([[a.address, tabLabel(tab, lead)]]));
-        return makeNode({ id: a.address, kind, name, ...place, pane: a.pane, terminal: a.address, program: a.program, status: statusOf(a.status), labels: terminal.labels });
+        return makeNode({ id: a.address, kind, name, ...place, pane: a.pane, terminal: a.address, program: a.program, status: a.status, labels: terminal.labels });
       });
     }
     const kind = lead ? "shell" : "tab";
@@ -115,7 +117,8 @@ function parkedNodes(live, terminalParent, spaceOfTerminal, names) {
     const isAgent = Boolean(t.program?.agent || isCoordinatorLabel(t.labels));
     const kind = !isAgent ? "shell" : isCoordinatorLabel(t.labels) ? "coordinator" : "session";
     // A parked session reports to its parent, so its finished turn is not news here.
-    const status = waitingAsIdle(t.status, t) === "done" ? "rest" : statusOf(waitingAsIdle(t.status, t));
+    const own = waitingAsIdle(t.status, t);
+    const status = own === "done" ? "idle" : own;
     const node = makeNode({ id: t.address, kind, name: subRowName(t, names), terminal: t.address, program: t.program, status, labels: t.labels });
     const space = spaceOfTerminal.get(up);
     bySpace.set(space, [...(bySpace.get(space) ?? []), node]);

@@ -13,7 +13,7 @@ import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, wait
 import { buildProjects, findNode } from "./projects.js";
 import { RowDrag } from "./row-drag.js";
 import { RowMenu, openRowMenu } from "./row-menu.js";
-import { narrow, sidebarWidth, toggleSidebar } from "./sidebar.js";
+import { narrow, toggleSidebar } from "./sidebar.js";
 import { ProjectMenu, SessionMenu, openProjectMenu } from "./start-menus.js";
 import { programsOn } from "./start-programs.js";
 import { spaceTile } from "./tile.js";
@@ -59,6 +59,7 @@ class ProjectsList {
     // Rows the person opened or folded by hand. See project-rows.js.
     this.hand = savedFolds();
     this.pointed = null;
+    this.pointedCount = null;
     this.card = null;
     this.cardTurn = 0;
     startJobs(this, cx);
@@ -107,6 +108,15 @@ class ProjectsList {
   point(id, hovered, cx) {
     if (hovered) this.pointed = id;
     else if (this.pointed === id) this.pointed = null;
+    if (!hovered && this.pointedCount === id) this.pointedCount = null;
+    cx.notify();
+  }
+
+  // Which row's count the pointer is on. Its outline is smaller than the part that takes the
+  // pointer, so `hover` on the outline alone would miss the edges.
+  pointCount(id, hovered, cx) {
+    if (hovered) this.pointedCount = id;
+    else if (this.pointedCount === id) this.pointedCount = null;
     cx.notify();
   }
 
@@ -181,7 +191,6 @@ class ProjectsList {
   // The rows, with a gap after each project that shows more than one, and where the one on screen is.
   listItems(t, projects, onScreen) {
     const items = [];
-    const width = sidebarWidth() - 2 * LIST_PADDING;
     let shownAt = -1;
     let isAfterOpenProject = false;
     for (const project of projects) {
@@ -191,7 +200,7 @@ class ProjectsList {
       for (const row of rows) {
         if (row === on) shownAt = items.length;
         const card = row.hidden.some(waits) ? waitingCard(row) : null;
-        items.push(projectRow(t, this, row, { isOn: row === on, width, card, canDrag: true })
+        items.push(projectRow(t, this, row, { isOn: row === on, card, canDrag: true })
           .when(Boolean(card), (el) => el.child(besideRow(t, this, row))));
       }
       isAfterOpenProject = rows.length > 1;

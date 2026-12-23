@@ -20,15 +20,17 @@ export function shownKids(project, node, hand) {
 }
 
 // A project's rows, top to bottom, its lead first. `hidden` holds every session a row keeps out of
-// sight, at any depth, and `count` how many of its own children it hides.
+// sight, at any depth, and `count` how many of its own children it hides. `extra` is how many it
+// shows beyond its default, which a click on its count puts away again.
 // `isLined`: the row hangs on a tree line. `isLastLined`: the line ends there.
 export function rowsOf(project, hand) {
   const rows = [];
   const add = (node, depth, isLastLined) => {
     const kids = shownKids(project, node, hand);
+    const usual = shownByDefault(project, node);
     const away = node.kids.filter((k) => !kids.includes(k));
     rows.push({
-      node, project, depth, kids, count: away.length,
+      node, project, depth, kids, count: away.length, extra: kids.filter((k) => !usual.includes(k)).length,
       hidden: away.flatMap((k) => [k, ...below(k)]),
       isLined: depth > 0 && !isCoordinator(node), isLastLined,
     });

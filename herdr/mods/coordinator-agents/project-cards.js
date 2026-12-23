@@ -16,6 +16,7 @@ export const waitingCard = (row) => `waiting-${row.node.id}`;
 export const projectCard = (project) => `project-${project.id}`;
 
 function whatItAsks(node) {
+  if (node.hasError) return "error";
   if (node.status === "blocked") return "permission";
   if (node.needs > 0) return node.needs === 1 ? "1 question" : `${node.needs} questions`;
   return "stopped";
@@ -47,6 +48,6 @@ export function besideTile(t, list, project, onScreen) {
   return beside(list, key, 7, () => {
     const rows = rowsOf(project, list.hand);
     const on = shownRow(rows, onScreen);
-    return frame(t, list, key, PROJECT_WIDTH).children(rows.map((row) => projectRow(t, list, row, { isOn: row === on, width: PROJECT_WIDTH - 2 * PADDING })));
+    return frame(t, list, key, PROJECT_WIDTH).children(rows.map((row) => projectRow(t, list, row, { isOn: row === on })));
   });
 }

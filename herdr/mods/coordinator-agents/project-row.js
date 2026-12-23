@@ -19,9 +19,6 @@ const GUIDE_LEFT = 39.25;
 const GUIDE_ARM = 10;
 const GUIDE_MIDDLE = 13.75;
 const GUIDE_STROKE = 1.5;
-// About how wide one letter of a row's name is, and the room its mark and padding take.
-const LETTER_WIDTH = 7;
-const ROW_ENDS = 40;
 
 const chevron = (open) => `mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`;
 
@@ -39,15 +36,18 @@ function inboxNumbers(t, row) {
 // The count of hidden children, or a chevron that hides the ones a click brought out.
 // The part that takes the click is larger than the outline it draws.
 function countBadge(t, list, row) {
-  const showsMoreThanCoordinators = row.count === 0 && row.kids.some((k) => k.kind !== "coordinator");
-  if (!row.count && !showsMoreThanCoordinators) return null;
+  if (!row.count && !row.extra) return null;
+  const { id } = row.node;
   const hidesAWait = row.hidden.some(waits);
+  const isBright = hidesAWait || list.pointedCount === id;
   const label = row.count ? String(row.count) : svg(chevron(true)).size(8).text_color(t.dim);
-  return h_flex().id(`count-${row.node.id}`).flex_none().h(26).px(5).mx(-5).items_center().cursor_pointer()
+  return h_flex().id(`count-${id}`).flex_none().h(26).px(5).mx(-5).items_center().cursor_pointer()
     .text_color(hidesAWait ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
+    .tooltip(row.count ? `Show ${row.count} more` : `Hide ${row.extra}`)
+    .on_hover((hovered, cx) => list.pointCount(id, hovered, cx))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); list.toggleCount(row, cx); })
-    .child(h_flex().h(14).px(4).rounded(4).border(1).border_color(hidesAWait ? t.dim : t.border).items_center().text_size(10.5).child(label));
+    .child(h_flex().h(14).px(4).rounded(4).border(1).border_color(isBright ? t.dim : t.border).items_center().text_size(10.5).child(label));
 }
 
 // Pointing at a project that has anything under it turns its tile into a chevron that folds it.
@@ -83,20 +83,19 @@ function treeLines(t, isLast) {
     : [arm, stroke().bottom(0).border_l(GUIDE_STROKE)];
 }
 
-function nameCell(t, list, row, name, indent, width) {
+function nameCell(t, list, row, name) {
   const { node, project } = row;
   const word = row.depth === 0 ? project.machine : node.kind === "shell" && name !== "shell" ? "shell" : null;
-  const isCut = name.length * LETTER_WIDTH > width - indent - ROW_ENDS;
   const parts = [word ? div().flex_none().text_size(11.5).text_color(t.dim).child(word) : null, inboxNumbers(t, row), countBadge(t, list, row)];
   return h_flex().flex_1().min_w(0).gap(8).items_center()
-    .child(div().id(`name-${node.id}`).flex_shrink(1).min_w(0).truncate().when(isCut, (el) => el.tooltip(name)).child(name))
+    .child(div().id(`name-${node.id}`).flex_shrink(1).min_w(0).truncate().tooltip(name).child(name))
     .children(parts.filter(Boolean));
 }
 
-// `isOn`: the row on screen, or the one that hides it. `width`: the room the row has.
+// `isOn`: the row on screen, or the one that hides it.
 // `card`: the key of the card that pointing at the row opens, if it has one.
 // `canDrag`: the row can be dragged to a new place.
-export function projectRow(t, list, row, { isOn, width, card = null, canDrag = false }) {
+export function projectRow(t, list, row, { isOn, card = null, canDrag = false }) {
   const { node, project, depth, isLined } = row;
   const isLead = depth === 0;
   const isPointed = list.pointed === node.id;
@@ -125,7 +124,7 @@ export function projectRow(t, list, row, { isOn, width, card = null, canDrag = f
     .when(canDrag, (el) => list.drag.attach(el, t, row))
     .when(isLined, (el) => el.children(treeLines(t, row.isLastLined)))
     .when(isLead, (el) => el.child(projectTile(t, list, row, isPointed)))
-    .child(nameCell(t, list, row, isLead ? project.name : node.name, indent, width))
+    .child(nameCell(t, list, row, isLead ? project.name : node.name))
     .when(isLead && isPointed, (el) => el.child(plusButton(t, list, `add-${project.id}`, "New session or shell", (y) => openSessionMenu(project, y)).size(20).rounded(5)))
     .child(markElement(t, rowMark(node, isLead, row.hidden), { id: node.id, stop: node.stop }));
 }

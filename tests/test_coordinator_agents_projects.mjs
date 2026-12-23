@@ -199,6 +199,32 @@ test("a tile opens the sessions of a project with no coordinators", () => {
   assert.deepEqual(shown(project, toggleProject(project, new Map())), ["plan", "seed"]);
 });
 
+test("a coordinator that holds only coordinators opens and closes again", () => {
+  const [project] = world([{ id: "levels", tabs: [
+    { address: "top", labels: coordinator() },
+    { address: "middle", labels: coordinator({ "fleet.parent": "top" }) },
+    { address: "low", labels: coordinator({ "fleet.parent": "middle" }) },
+    { address: "deep", labels: coordinator({ "fleet.parent": "low" }) },
+  ] }]);
+  const middle = project.lead.kids[0];
+  const low = middle.kids[0];
+  const countsOf = (hand) => rowsOf(project, hand).map((r) => [r.node.id, r.count, r.extra]);
+  const closed = [["top", 0, 0], ["middle", 1, 0]];
+  assert.deepEqual(countsOf(new Map()), closed);
+  const open = toggleCount(project, low, toggleCount(project, middle, new Map()));
+  assert.deepEqual(countsOf(open), [["top", 0, 0], ["middle", 0, 1], ["low", 0, 1], ["deep", 0, 0]]);
+  const lowClosed = toggleCount(project, low, open);
+  assert.deepEqual(countsOf(lowClosed), [["top", 0, 0], ["middle", 0, 1], ["low", 1, 0]]);
+  assert.deepEqual(countsOf(toggleCount(project, middle, lowClosed)), closed);
+});
+
+test("a session that ended with an error waits, and is told apart from one that asks permission", () => {
+  const [project] = world([{ id: "states", tabs: [{ address: "main" }, { address: "broken", status: "error" }, { address: "asking", status: "blocked" }] }]);
+  const stateOf = (id) => project.nodes.filter((n) => n.id === id).map((n) => [n.status, n.hasError])[0];
+  assert.deepEqual(stateOf("broken"), ["blocked", true]);
+  assert.deepEqual(stateOf("asking"), ["blocked", false]);
+});
+
 test("a hidden session is marked on the row that hides it until going to it opens its rows", () => {
   const project = studio();
   assert.equal(shownRow(rowsOf(project, new Map()), "fix").node.id, "web");
