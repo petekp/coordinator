@@ -1,10 +1,12 @@
 // The projects list: the sidebar's one list in a layout that gives this mod `"view": "projects"`.
 // Each project is a Space. Its row opens its lead session, and the lead's coordinators sit below.
+// Spaces with nothing running sit behind one line at the end. See empty-spaces.js.
 
 import { Background, div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
+import { emptySpaceItems } from "./empty-spaces.js";
 import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
@@ -60,14 +62,21 @@ class ProjectsList {
     this.hand = savedFolds();
     this.pointed = null;
     this.pointedCount = null;
+    this.isEmptyOpen = false;
+    this.emptyOnScreen = null;
     this.card = null;
     this.cardTurn = 0;
     startJobs(this, cx);
   }
 
-  read() {
+  // Every Space, the empty ones too.
+  readSpaces() {
     const every = agents();
     return buildProjects({ spaces: spaces(), agents: every, terminals: terminals(), panes: panes(), names: this.view.names(every) });
+  }
+
+  read() {
+    return this.readSpaces().filter((p) => !p.isEmpty);
   }
 
   // The session on screen. A tab with several keeps the last one that had the keyboard, so its row
@@ -96,6 +105,11 @@ class ProjectsList {
 
   toggleCount(row, cx) {
     this.setFolds(toggleCount(row.project, row.node, this.hand));
+    cx.notify();
+  }
+
+  toggleEmpty(cx) {
+    this.isEmptyOpen = !this.isEmptyOpen;
     cx.notify();
   }
 
@@ -144,15 +158,25 @@ class ProjectsList {
     return moved;
   }
 
+  // Going to a Space with nothing running opens the line that hides it.
+  followEmpty(empty) {
+    const id = empty.find((s) => s.id === focused()?.space)?.id ?? null;
+    if (id && id !== this.emptyOnScreen) this.isEmptyOpen = true;
+    this.emptyOnScreen = id;
+  }
+
   render() {
     const t = theme();
     const isRail = narrow();
-    const projects = this.read();
+    const every = this.readSpaces();
+    const projects = every.filter((p) => !p.isEmpty);
+    const empty = every.filter((p) => p.isEmpty);
     this.shownProjects = projects;
     runJobs(this, projects);
     const onScreen = this.onScreen(projects);
     const moved = this.followScreen(projects, onScreen, isRail);
-    const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen);
+    this.followEmpty(empty);
+    const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen, empty);
     if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
       .child(this.header(t, isRail))
@@ -189,7 +213,7 @@ class ProjectsList {
   }
 
   // The rows, with a gap after each project that shows more than one, and where the one on screen is.
-  listItems(t, projects, onScreen) {
+  listItems(t, projects, onScreen, empty) {
     const items = [];
     let shownAt = -1;
     let isAfterOpenProject = false;
@@ -205,6 +229,8 @@ class ProjectsList {
       }
       isAfterOpenProject = rows.length > 1;
     }
+    const emptyItems = emptySpaceItems(t, this, empty);
+    if (emptyItems.length) items.push(div().h(8).flex_none(), ...emptyItems);
     const machines = this.machines.rows(t);
     if (machines.length) items.push(div().h(8).flex_none(), ...machines);
     return { items, shownAt };

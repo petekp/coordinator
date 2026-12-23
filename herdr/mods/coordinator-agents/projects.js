@@ -126,6 +126,13 @@ function parkedNodes(live, terminalParent, spaceOfTerminal, names) {
   return bySpace;
 }
 
+// Whether nothing runs in the Space: each of its panes is a mod's own, such as the inbox. A pane
+// whose terminal has not loaded yet has no mod, so a project never looks empty while Herdr starts.
+function isEmptySpace(space, panesByTab) {
+  const inPanes = space.tabs.flatMap((tab) => panesByTab.get(tab.id) ?? []);
+  return inPanes.length > 0 && inPanes.every((p) => p.mod);
+}
+
 // The projects, in Space order. `names` maps a terminal's address to the name its row shows.
 export function buildProjects({ spaces, agents, terminals, panes, names = new Map() }) {
   const terminalOf = new Map(terminals.map((t) => [t.address, t]));
@@ -145,7 +152,7 @@ export function buildProjects({ spaces, agents, terminals, panes, names = new Ma
     return {
       id: space.id, name: space.name, named: space.named, machine: space.machine ?? null,
       index: space.index, folder: space.folder, lead, nodes: nodes.includes(lead) ? nodes : [lead],
-      parentOf,
+      parentOf, isEmpty: isEmptySpace(space, panesByTab),
     };
   });
 }
