@@ -1,0 +1,195 @@
+// The projects list: the sidebar's one list in a layout that gives this mod `"view": "projects"`.
+// Each project is a Space. Its row opens its lead session, and the lead's coordinators sit below.
+
+import { Background, div } from "gpui-kit";
+import { ScrollHandle, h_flex, v_flex } from "gpui-base";
+import { agents, focused, panes, run, spaces, terminals, theme } from "herdr";
+import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
+import { markElement } from "./project-marks.js";
+import { projectRow } from "./project-row.js";
+import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, waits } from "./project-rows.js";
+import { buildProjects, findNode } from "./projects.js";
+import { narrow, sidebarWidth, toggleSidebar } from "./sidebar.js";
+import { spaceTile } from "./tile.js";
+
+const FOLDS = "projects.folds";
+const CARD_CLOSE_MS = 300;
+const LIST_PADDING = 8;
+const FADE_HEIGHT = 28;
+
+export function initProjects(view, cx) {
+  view.projects = new ProjectsList(view, cx);
+}
+
+function savedFolds() {
+  try { return new Map(JSON.parse(localStorage.getItem(FOLDS) ?? "[]")); } catch { return new Map(); }
+}
+
+// Shows a session: its pane, its tab when that holds no terminal, or its Space when that lists no tab.
+// A session with no pane opens in a peek.
+export function openNode(project, node) {
+  if (node.pane) run("pane.focus", { pane: node.pane });
+  else if (node.tab) run("tab.select", { id: node.tab });
+  else if (node.terminal) run("terminal.peek", { terminal: node.terminal });
+  else run("space.select", { id: project.id });
+}
+
+class ProjectsList {
+  constructor(view) {
+    this.view = view;
+    this.scroll = ScrollHandle.new();
+    // Rows the person opened or folded by hand. See project-rows.js.
+    this.hand = savedFolds();
+    this.pointed = null;
+    this.card = null;
+    this.cardTurn = 0;
+  }
+
+  read() {
+    const every = agents();
+    return buildProjects({ spaces: spaces(), agents: every, terminals: terminals(), panes: panes(), names: this.view.names(every) });
+  }
+
+  // The session on screen. A tab with several keeps the last one that had the keyboard, so its row
+  // stays marked while a mod pane beside it, such as the inbox, has it.
+  onScreen(projects) {
+    const now = focused();
+    const nodes = projects.flatMap((p) => p.nodes);
+    const inTab = nodes.filter((n) => n.tab && n.tab === now?.tab);
+    const active = now?.terminal && nodes.find((n) => n.terminal === now.terminal);
+    const node = active || inTab.find((n) => n.id === this.viewed) || inTab[0] || projects.find((p) => p.id === now?.space)?.lead;
+    this.viewed = node?.id ?? null;
+    return this.viewed;
+  }
+
+  setFolds(hand) {
+    if (hand === this.hand) return;
+    const known = new Set(this.shownProjects.flatMap((p) => [p.id, ...p.nodes.map((n) => n.id)]));
+    this.hand = new Map([...hand].filter(([key]) => known.has(key)));
+    localStorage.setItem(FOLDS, JSON.stringify([...this.hand]));
+  }
+
+  toggleProject(project, cx) {
+    this.setFolds(toggleProject(project, this.hand));
+    cx.notify();
+  }
+
+  toggleCount(row, cx) {
+    this.setFolds(toggleCount(row.project, row.node, this.hand));
+    cx.notify();
+  }
+
+  open(project, node, cx) {
+    this.card = null;
+    openNode(project, node);
+    cx.notify();
+  }
+
+  point(id, hovered, cx) {
+    if (hovered) this.pointed = id;
+    else if (this.pointed === id) this.pointed = null;
+    cx.notify();
+  }
+
+  // Opens a card while the pointer is on its row or on the card, and closes it a moment after.
+  keepCard(key, hovered, cx) {
+    if (!hovered && this.card !== key) return;
+    const turn = ++this.cardTurn;
+    if (hovered) this.card = key;
+    else cx.timer.after(CARD_CLOSE_MS, (cx) => {
+      if (turn !== this.cardTurn) return;
+      this.card = null;
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // Going to a session by any route opens the rows that hide it and scrolls to its row.
+  followScreen(projects, onScreen, isRail) {
+    if (!onScreen) return false;
+    const isFirstLook = !this.followed;
+    const moved = this.followed !== onScreen;
+    this.followed = onScreen;
+    const found = moved && !isFirstLook && !isRail && findNode(projects, onScreen);
+    if (found) this.setFolds(openTo(found.project, onScreen, this.hand));
+    return moved;
+  }
+
+  render() {
+    const t = theme();
+    const isRail = narrow();
+    const projects = this.read();
+    this.shownProjects = projects;
+    const onScreen = this.onScreen(projects);
+    const moved = this.followScreen(projects, onScreen, isRail);
+    const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen);
+    if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
+    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
+      .child(this.header(t, isRail))
+      .child(div().relative().flex_1().min_h(0)
+        .child(v_flex().id("projects-list").size_full().px(LIST_PADDING).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+          .on_scroll_wheel((_e, cx) => cx.notify())
+          .on_size_change((_size, cx) => cx.notify())
+          .children(items))
+        .when(this.hasMoreBelow(), (el) => el.child(this.fade(t))))
+      .when(isRail, (el) => el.child(this.widen(t)));
+  }
+
+  hasMoreBelow() {
+    return this.scroll.viewport_size().height - this.scroll.offset().y < this.scroll.content_size().height - 1;
+  }
+
+  fade(t) {
+    const chrome = t.chrome.slice(0, 7);
+    return div().absolute().left(0).right(0).bottom(0).h(FADE_HEIGHT)
+      .bg(Background.linear_gradient(180, Background.stop(`${chrome}00`, 0), Background.stop(chrome, 1)));
+  }
+
+  header(t, isRail) {
+    return h_flex().h(32).flex_none().items_center()
+      .when(!isRail, (el) => el.pl(16).pr(10).child(div().flex_1().text_size(11.5).text_color(t.dim).child("Projects")))
+      .when(isRail, (el) => el.justify_center());
+  }
+
+  widen(t) {
+    return h_flex().h(28).flex_none().items_center().justify_center()
+      .child(div().id("widen").text_size(13).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(toggleSidebar).child("»"));
+  }
+
+  // The rows, with a gap after each project that shows more than one, and where the one on screen is.
+  listItems(t, projects, onScreen) {
+    const items = [];
+    const width = sidebarWidth() - 2 * LIST_PADDING;
+    let shownAt = -1;
+    let isAfterOpenProject = false;
+    for (const project of projects) {
+      if (isAfterOpenProject) items.push(div().h(8).flex_none());
+      const rows = rowsOf(project, this.hand);
+      const on = shownRow(rows, onScreen);
+      for (const row of rows) {
+        if (row === on) shownAt = items.length;
+        const card = row.hidden.some(waits) ? waitingCard(row) : null;
+        items.push(projectRow(t, this, row, { isOn: row === on, width, card })
+          .when(Boolean(card), (el) => el.child(besideRow(t, this, row))));
+      }
+      isAfterOpenProject = rows.length > 1;
+    }
+    return { items, shownAt };
+  }
+
+  // The narrow sidebar: each project's letter and one mark for everything in it.
+  railItems(t, projects, onScreen) {
+    const holdsScreen = (p) => p.nodes.some((n) => n.id === onScreen);
+    const items = projects.map((project) => h_flex().id(`rail-${project.id}`).relative().h(34).flex_none().items_center().justify_center().gap(2).rounded(8)
+      .cursor_pointer()
+      .when(holdsScreen(project), (el) => el.bg(t.selected))
+      .hover((s) => s.bg(holdsScreen(project) ? t.selected : t.hover))
+      .on_hover((hovered, cx) => this.keepCard(projectCard(project), hovered, cx))
+      .on_click((_e, cx) => this.open(project, project.lead, cx))
+      .child(div().w(13).flex_none())
+      .child(spaceTile(t, project, 20))
+      .child(markElement(t, projectMark(project)))
+      .child(besideTile(t, this, project, onScreen)));
+    return { items, shownAt: projects.findIndex(holdsScreen) };
+  }
+}
