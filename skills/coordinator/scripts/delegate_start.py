@@ -37,9 +37,9 @@ it starts, nothing is typed: the script prints the tab and the screen and exits 
 user answers it in that tab. For Claude Code that is its folder trust screen,
 "Trust this folder?" or "Trust this repository?". For Codex it is "Trust this
 folder?", "Hooks need review" or "Update available!". A running agent may print
-these screens' text. For Claude Code, a screen with a prompt box or a reply is
-past startup. For Codex, lines that are part of the brief or the instructions
-file are ignored.
+these screens' text, so a screen that shows a running session is past startup.
+For Claude Code that is a prompt box or a reply. For Codex it is a line that
+starts with "• ", or with "› " or "» " and no option number.
 A --resume start reads no screen: the session redraws its earlier transcript,
 which can quote these screens, and its folder was trusted when it first started.
 
@@ -72,6 +72,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -102,28 +103,13 @@ CODEX_WAITING_SCREENS = {
 CLAUDE_CODE_TRUST_SCREEN = "Trust this folder?"
 CLAUDE_CODE_WAITING_SCREENS = {marker: CLAUDE_CODE_TRUST_SCREEN for marker in TRUST_SCREEN_MARKERS}
 WAITING_SCREENS = {fleet.CLAUDE: CLAUDE_CODE_WAITING_SCREENS, fleet.CODEX: CODEX_WAITING_SCREENS}
-LINE_DECORATION = " \t\xa0│┃└├╰─•·›❯⎿>"
-TRUNCATION_MARKS = " \t\xa0…"
+# Codex starts a reply or command with "• ", a sent message with "› ", and its prompt box with "› ", or "» " at
+# ultra effort. Its startup screens have no "• " or "» " line, and put "› " only before a numbered option.
+CODEX_SESSION_LINE = re.compile(r"^(• |[›»] (?!\d+\. )\S)")
 
 
 def collapsed(text: str) -> str:
     return " ".join(text.lower().split())
-
-
-def screen_without_quoted_text(screen: str, quoted: list[str]) -> str:
-    """The screen's lines that are not part of a quoted text, such as the brief the agent read and printed.
-
-    A line counts as part of a quoted text when, without its leading decoration and trailing truncation mark, it
-    appears in that text, ignoring case and whitespace. A blocking screen's option line, such as "2. Trust all and
-    continue", stays unless a quoted text holds it whole, number included.
-    """
-    sources = [collapsed(text) for text in quoted if text]
-    kept = []
-    for line in screen.splitlines():
-        content = collapsed(line.lstrip(LINE_DECORATION).rstrip(TRUNCATION_MARKS))
-        if content and not any(content in source for source in sources):
-            kept.append(line)
-    return "\n".join(kept)
 
 
 def shows_claude_code_session(screen: str) -> bool:
@@ -131,20 +117,17 @@ def shows_claude_code_session(screen: str) -> bool:
     return prompt_box_content(screen) is not None or any(line.startswith(REPLY_MARK) for line in screen.splitlines())
 
 
-def waiting_screen(agent: str, screen: str, quoted: list[str] | None = None) -> str:
+def shows_codex_session(screen: str) -> bool:
+    """The screen holds a reply, a command, a prompt box or a sent message, which Codex shows only once it is past
+    its startup screens."""
+    return any(CODEX_SESSION_LINE.match(line) for line in screen.splitlines())
+
+
+def waiting_screen(agent: str, screen: str) -> str:
     """The title of the screen that stops Claude Code or Codex before it starts and waits for the user, or ""."""
-    if agent == fleet.CODEX:
-        shown = collapsed(screen_without_quoted_text(screen, quoted or []))
-    else:
-        shown = "" if shows_claude_code_session(screen) else collapsed(screen)
+    past_startup = shows_codex_session(screen) if agent == fleet.CODEX else shows_claude_code_session(screen)
+    shown = "" if past_startup else collapsed(screen)
     return next((title for text, title in WAITING_SCREENS[agent].items() if text.lower() in shown), "")
-
-
-def text_of(path: str | None) -> str:
-    try:
-        return Path(path).read_text() if path else ""
-    except OSError:
-        return ""
 
 
 def main_checkout(cwd: str) -> bool:
@@ -278,11 +261,10 @@ def main() -> int:
             labels["fleet.model"] = chosen_model
         if chosen_effort:
             labels["fleet.effort"] = chosen_effort
-        quoted = [text_of(brief), text_of(instr_path)]
         started, handle = fleet.start_delegate(
             args.name, cwd, tab_label, labels,
             config.with_delegate_env(program, env=effective["delegate_env"]), coordinator,
-            waiting_screen=None if args.resume else lambda screen: waiting_screen(args.agent, screen, quoted),
+            waiting_screen=None if args.resume else lambda screen: waiting_screen(args.agent, screen),
         )
         address = started["address"]
         if not (started["running"] or live_without_status.process_alive(address)):
