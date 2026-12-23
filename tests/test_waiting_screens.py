@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from tests.helpers import add_script_paths, make_terminal
-from tests.screens import CODEX_TRUST_SCREEN, CODEX_HOOKS_SCREEN, CODEX_UPDATE_SCREEN, CLAUDE_CODE_TRUST_SCREEN, CODEX_WORKING_SCREEN
+from tests.screens import CODEX_TRUST_SCREEN, CODEX_HOOKS_SCREEN, CODEX_UPDATE_SCREEN, CLAUDE_CODE_TRUST_SCREEN, CLAUDE_CODE_SAFETY_CHECK_SCREEN, CODEX_WORKING_SCREEN
 
 add_script_paths()
 import delegate_start  # noqa: E402
@@ -26,7 +26,9 @@ class TestWaitingScreens(unittest.TestCase):
         self.assertEqual(delegate_start.waiting_screen("codex", running), "")
 
     def test_the_claude_code_trust_screen_is_named_and_a_running_session_quoting_its_option_is_not(self):
-        self.assertEqual(delegate_start.waiting_screen("claude", CLAUDE_CODE_TRUST_SCREEN), "Quick safety check")
+        for screen in (CLAUDE_CODE_TRUST_SCREEN, CLAUDE_CODE_SAFETY_CHECK_SCREEN):
+            self.assertEqual(delegate_start.waiting_screen("claude", screen), "Trust this folder?")
+        self.assertEqual(delegate_start.waiting_screen("claude", CODEX_TRUST_SCREEN), "")
         running = ("❯ Read /home/user/work/repo/.scratch/BRIEF.md and do what it says.\n"
                    '⏺ "Yes, I trust this folder and its repository" is added but ignored (see the debug log)\n'
                    "⏺ This session hasn't worked here before. Is this a directory you created or one you trust?\n")
@@ -40,12 +42,18 @@ class TestWaitingScreens(unittest.TestCase):
                          "  └ A brief that quotes a screen's text, such as \"Trust all and continue\", matches as a…\n"
                          "    waiting screen. So does a brief that quotes the trust question, Quick safety check: Is this a\n"
                          "    project you created or one you trust?, at length.\n")
-        for agent in ("codex", "claude"):
-            self.assertNotEqual(delegate_start.waiting_screen(agent, printed_brief), "")
-            self.assertEqual(delegate_start.waiting_screen(agent, printed_brief, [brief]), "")
+        self.assertNotEqual(delegate_start.waiting_screen("codex", printed_brief), "")
+        self.assertEqual(delegate_start.waiting_screen("codex", printed_brief, [brief]), "")
         self.assertEqual(delegate_start.waiting_screen("codex", CODEX_HOOKS_SCREEN, [brief]), "Hooks need review")
+
+    def test_a_brief_quoting_the_claude_code_trust_screen_neither_hides_it_nor_counts_once_printed(self):
+        brief = "# Brief\n\nThe new screen reads:\nFiles here can run code without asking.\n"
         self.assertEqual(delegate_start.waiting_screen("claude", CLAUDE_CODE_TRUST_SCREEN, [brief]),
-                         "Quick safety check")
+                         "Trust this folder?")
+        reply = "⏺ Read(.scratch/BRIEF.md)\n  ⎿  Files here can run code without asking.\n"
+        prompt_box = "  Files here can run code without asking.\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n"
+        for running in (reply, prompt_box):
+            self.assertEqual(delegate_start.waiting_screen("claude", running, [brief]), "")
 
     def test_a_running_claude_process_names_its_own_session_over_a_fleet_session_label(self):
         terminal = make_terminal("t2", "d1", "demo", "working")
