@@ -28,4 +28,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run Herdr mod JS unit tests
-        run: node --test tests/test_coordinator_agents_grouping.mjs
+        run: node --test tests/*.mjs
