@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { onlyWaiting } from "../herdr/mods/coordinator-agents/waiting.js";
 import { buildJumpRowElement, buildJumpRows, buildTree, effectiveParent, isMetaCoordinator, subRowName } from "../herdr/mods/coordinator-agents/grouping.js";
 import "./test_coordinator_agents_tab_requests.mjs";
+import "./test_coordinator_agents_projects.mjs";
 import "./test_coordinator_pane_machine_tag.mjs";
 
 const needsUser = (status, labels) =>
