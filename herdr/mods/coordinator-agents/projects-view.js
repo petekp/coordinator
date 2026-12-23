@@ -6,6 +6,7 @@ import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
 import { markElement } from "./project-marks.js";
+import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines } from "./project-machines.js";
 import { plusButton, projectRow } from "./project-row.js";
 import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, waits } from "./project-rows.js";
@@ -60,6 +61,7 @@ class ProjectsList {
     this.pointed = null;
     this.card = null;
     this.cardTurn = 0;
+    startJobs(this, cx);
   }
 
   read() {
@@ -137,6 +139,7 @@ class ProjectsList {
     const isRail = narrow();
     const projects = this.read();
     this.shownProjects = projects;
+    runJobs(this, projects);
     const onScreen = this.onScreen(projects);
     const moved = this.followScreen(projects, onScreen, isRail);
     const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen);
