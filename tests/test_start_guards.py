@@ -214,7 +214,7 @@ esac
                                               "status": "idle"},
                              delegate=waiting, screen=CLAUDE_CODE_TRUST_SCREEN)
         self.assertEqual(started.returncode, delegate_start.WAITS_ON_THE_USER, started.stdout + started.stderr)
-        waits = [line for line in started.stdout.splitlines() if "Quick safety check" in line]
+        waits = [line for line in started.stdout.splitlines() if "Trust this folder?" in line]
         self.assertEqual(len(waits), 1, started.stdout)
         self.assertIn("Claude Code's", waits[0])
         self.assertIn('tab "demo [t]"', waits[0])

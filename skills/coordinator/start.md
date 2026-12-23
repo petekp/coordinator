@@ -64,7 +64,7 @@ cap check in [fleet.md](fleet.md) and sets the labels it describes.
    `working`, so the next cap check counts it. When a new delegate stops on a
    screen that waits for the user before it starts, `delegate_start.py` types
    nothing, prints the tab and the screen, and exits 3. For Claude Code that
-   is the folder trust screen in a new worktree, "Quick safety check". For
-   Codex it is "Trust this folder?", "Hooks need review" or "Update
-   available!". It still prints the handle: write it in Open, and tell the
-   user which tab waits on them.
+   is the folder trust screen in a new worktree, "Trust this folder?" or
+   "Trust this repository?". For Codex it is "Trust this folder?", "Hooks need
+   review" or "Update available!". It still prints the handle: write it in Open,
+   and tell the user which tab waits on them.

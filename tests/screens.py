@@ -17,7 +17,8 @@ CODEX_UPDATE_SCREEN = (
     "\n  ✨ Update available! 0.177.3 -> 0.178.0\n\n"
     "› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip\n  3. Skip until next version\n"
 )
-CLAUDE_CODE_TRUST_SCREEN = (" Accessing workspace:\n\n /home/user/work/repo\n\n Quick safety check: Is this a project you "
+CLAUDE_CODE_TRUST_SCREEN = " Trust this folder?\n\n /home/user/work/repo\n\n Files here can run code without asking.\n"
+CLAUDE_CODE_SAFETY_CHECK_SCREEN = (" Accessing workspace:\n\n /home/user/work/repo\n\n Quick safety check: Is this a project you "
                             "created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n")
 CODEX_WORKING_SCREEN = "› Read /home/user/work/repo/.scratch/BRIEF.md and do what it says.\n\n• Working (3s • esc to interrupt)\n"
 

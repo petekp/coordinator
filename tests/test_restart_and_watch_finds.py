@@ -189,7 +189,8 @@ class TestTrustScreenAfterStart(unittest.TestCase):
         self.assertEqual([call.args[0][:2] for call in fake_run.call_args_list], [["hc", "read"]])
 
     def test_the_trust_heading_alone_is_recognized_with_either_capital(self):
-        for heading in ("Quick safety check: Is this a project you created or one you trust?",
+        for heading in ("Trust this folder?\n\n Files here can run code\n without asking.",
+                        "Quick safety check: Is this a project you created or one you trust?",
                         "Quick safety check: is this a project you created or one you trust?"):
             self.assertTrue(restart_screen.shows_trust_screen(f"\n {heading}\n"))
         self.assertFalse(restart_screen.shows_trust_screen("❯ ask\n⏺ Trust me, I created this project.\n"))

@@ -35,9 +35,11 @@ as fleet.session, and fleet.agent=codex.
 When a new delegate's agent stops on a screen that waits for the user before
 it starts, nothing is typed: the script prints the tab and the screen and exits 3. The
 user answers it in that tab. For Claude Code that is its folder trust screen,
-"Quick safety check". For Codex it is "Trust this folder?", "Hooks need review"
-or "Update available!". Screen lines that are part of the brief or the
-instructions file are ignored, since the agent may print them once it runs.
+"Trust this folder?" or "Trust this repository?". For Codex it is "Trust this
+folder?", "Hooks need review" or "Update available!". A running agent may print
+these screens' text. For Claude Code, a screen with a prompt box or a reply is
+past startup. For Codex, lines that are part of the brief or the instructions
+file are ignored.
 A --resume start reads no screen: the session redraws its earlier transcript,
 which can quote these screens, and its folder was trusted when it first started.
 
@@ -82,7 +84,7 @@ import fleet  # noqa: E402
 import live_without_status  # noqa: E402
 from brief_additions import add_report_section, add_shell_commands_line  # noqa: E402
 from fleet import CheckError  # noqa: E402
-from restart_screen import TRUST_SCREEN_MARKERS  # noqa: E402
+from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
 
 CLAUDE_CODE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CLAUDE_CODE_MODELS = ("sonnet", "opus", "fable")
@@ -97,7 +99,7 @@ CODEX_WAITING_SCREENS = {
 }
 
 
-CLAUDE_CODE_TRUST_SCREEN = "Quick safety check"
+CLAUDE_CODE_TRUST_SCREEN = "Trust this folder?"
 CLAUDE_CODE_WAITING_SCREENS = {marker: CLAUDE_CODE_TRUST_SCREEN for marker in TRUST_SCREEN_MARKERS}
 WAITING_SCREENS = {fleet.CLAUDE: CLAUDE_CODE_WAITING_SCREENS, fleet.CODEX: CODEX_WAITING_SCREENS}
 LINE_DECORATION = " \t\xa0│┃└├╰─•·›❯⎿>"
@@ -124,9 +126,17 @@ def screen_without_quoted_text(screen: str, quoted: list[str]) -> str:
     return "\n".join(kept)
 
 
+def shows_claude_code_session(screen: str) -> bool:
+    """The screen holds a prompt box or a reply, which Claude Code shows only once it is past its startup screens."""
+    return prompt_box_content(screen) is not None or any(line.startswith(REPLY_MARK) for line in screen.splitlines())
+
+
 def waiting_screen(agent: str, screen: str, quoted: list[str] | None = None) -> str:
     """The title of the screen that stops Claude Code or Codex before it starts and waits for the user, or ""."""
-    shown = collapsed(screen_without_quoted_text(screen, quoted or []))
+    if agent == fleet.CODEX:
+        shown = collapsed(screen_without_quoted_text(screen, quoted or []))
+    else:
+        shown = "" if shows_claude_code_session(screen) else collapsed(screen)
     return next((title for text, title in WAITING_SCREENS[agent].items() if text.lower() in shown), "")
 
 
