@@ -89,20 +89,33 @@ export const pinnedAddresses = (agents) => new Set(agents.filter((a) => a.pinned
 // Every sub-agent of the given agents, pinned or not.
 export const subAgentAddresses = (all, agents) => new Set(agents.flatMap((a) => buildTree(all, a.address).map((s) => s.t.address)));
 
-export function buildTree(all, rootAddr, pinned = new Set(), lead = [], context = null) {
-  let ctx = context;
-  if (!ctx) {
-    const { live, parentOf } = resolvedParents(all);
-    ctx = { live, parentOf, visited: new Set([rootAddr, ...pinned]) };
-  }
+const kidsByList = new WeakMap();
 
-  const kids = ctx.live.filter((k) => !ctx.visited.has(k.address) && ctx.parentOf.get(k.address) === rootAddr);
+// Live sub-agents by parent address. A redraw asks for many trees of one terminals() list, and
+// each terminals() call returns a new list, so the answer is kept per list.
+function kidsOf(all) {
+  const known = kidsByList.get(all);
+  if (known) return known;
+  const { live, parentOf } = resolvedParents(all);
+  const kids = new Map();
+  for (const t of live) {
+    const parent = parentOf.get(t.address);
+    if (!parent) continue;
+    if (kids.has(parent)) kids.get(parent).push(t);
+    else kids.set(parent, [t]);
+  }
+  kidsByList.set(all, kids);
+  return kids;
+}
+
+// resolvedParents gives each terminal one parent and cuts loops, so the walk ends.
+export function buildTree(all, rootAddr, pinned = new Set(), lead = []) {
+  const kids = (kidsOf(all).get(rootAddr) ?? []).filter((k) => !pinned.has(k.address));
   return kids.flatMap((k, i) => {
     const last = i === kids.length - 1;
-    const nextCtx = { ...ctx, visited: new Set([...ctx.visited, k.address]) };
     return [
       { t: k, lines: [...lead, last ? "└" : "├"] },
-      ...buildTree(all, k.address, pinned, [...lead, last ? "" : "│"], nextCtx),
+      ...buildTree(all, k.address, pinned, [...lead, last ? "" : "│"]),
     ];
   });
 }
