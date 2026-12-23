@@ -7,7 +7,7 @@ import { agents, focused, panes, props, run, spaces, terminals, theme } from "he
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
 import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
-import { OtherMachines } from "./project-machines.js";
+import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
 import { plusButton, projectRow } from "./project-row.js";
 import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, waits } from "./project-rows.js";
 import { buildProjects, findNode } from "./projects.js";
@@ -84,7 +84,7 @@ class ProjectsList {
   setFolds(hand) {
     if (hand === this.hand) return;
     const known = new Set(this.shownProjects.flatMap((p) => [p.id, ...p.nodes.map((n) => n.id)]));
-    this.hand = new Map([...hand].filter(([key]) => known.has(key)));
+    this.hand = new Map([...hand].filter(([key]) => known.has(key) || isOnAwayMachine(key)));
     localStorage.setItem(FOLDS, JSON.stringify([...this.hand]));
   }
 

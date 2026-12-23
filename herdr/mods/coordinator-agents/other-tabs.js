@@ -8,13 +8,13 @@ export const OTHER_TABS_GROUP = "other-tabs";
 
 // Tabs with no agent, in space order: they have no row in the agents list.
 // Two in one space that would read the same get their position added.
-// A settled tab (put away on this screen) is left out unless it is the shown one.
-export function otherTabs() {
+// A settled tab (put away on this screen) is left out unless it is the shown one or `withSettled` is set.
+export function otherTabs({ withSettled = false } = {}) {
   const shownTab = focused()?.tab;
   const agentTabs = new Set(agents().map((a) => a.tab));
   const leads = leadPanes(panes());
   const found = spaces().flatMap((space) => space.tabs
-    .filter((tab) => !agentTabs.has(tab.id) && (!tab.settled || tab.id === shownTab))
+    .filter((tab) => !agentTabs.has(tab.id) && (withSettled || !tab.settled || tab.id === shownTab))
     .map((tab) => {
       const lead = leads.get(tab.id);
       return { other: true, status: null, address: tab.id, tab, space, lead, name: tabLabel(tab, lead) };

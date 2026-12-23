@@ -4,10 +4,14 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { hc, machines, openOverlay, run } from "herdr";
+import { machineOf } from "./grouping.js";
 
 const REFRESH_MS = 15000;
 const RECONNECTING = "machines.reconnecting";
 const REBUILT_WHY = /^a different core answers there \("[^"]+"\)$/;
+
+// Whether a Space or session is on a machine whose own are not listed right now.
+export const isOnAwayMachine = (id) => !machines().some((m) => m.layout === "ready" && (m.name ?? "") === machineOf(id));
 
 const isRebuilt = (machine) => machine.state === "unreachable" && REBUILT_WHY.test(machine.why ?? "");
 const words = (state) => state.replace(/_/g, " ");

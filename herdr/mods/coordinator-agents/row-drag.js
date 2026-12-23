@@ -3,7 +3,7 @@
 
 import { div } from "gpui-kit";
 import { run } from "herdr";
-import { dropPlace } from "./project-rows.js";
+import { dropPlace, rowsOf } from "./project-rows.js";
 
 const START_DISTANCE = 4;
 
@@ -17,6 +17,7 @@ export class RowDrag {
     this.pressed = null;
     this.isMoving = false;
     this.place = null;
+    this.target = null;
   }
 
   // Lets a row be dragged and dropped on, and draws the line where the dragged one would land.
@@ -51,15 +52,26 @@ export class RowDrag {
     const isSame = this.isMoving && place?.over === this.place?.over;
     this.isMoving = true;
     this.place = place;
+    this.target = place && row.node.id;
     if (!isSame) cx.notify();
   }
 
   drop(cx) {
-    const { place } = this;
+    const place = this.placeNow();
     if (this.isMoving) this.justDropped = true;
     this.clear();
     if (place) run(place.command, place.args);
     cx.notify();
+  }
+
+  // Where the drop lands in the list as it is now: a tab or project may have closed since the pointer last moved.
+  placeNow() {
+    if (!this.target) return null;
+    const { hand } = this.list;
+    const rows = this.list.read().flatMap((project) => rowsOf(project, hand));
+    const from = rows.find((r) => r.node.id === this.pressed.node.id);
+    const to = rows.find((r) => r.node.id === this.target);
+    return from && to ? dropPlace(from, to, hand) : null;
   }
 
   // The click that ends a drag on the row it started from opens nothing.

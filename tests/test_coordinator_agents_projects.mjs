@@ -16,12 +16,12 @@ function world(spaces) {
       id, name, named: true, machine, index: i + 1, folder: "/code",
       tabs: tabs.map((tab, at) => ({ id: tab.id ?? `tab-${tab.address}`, index: at + 1, name: tab.name ?? tab.address ?? tab.id, named: true, settled: Boolean(tab.settled) })),
     });
-    for (const tab of tabs) {
+    for (const tab of tabs.flatMap((t) => [t, ...(t.beside ?? []).map((b) => ({ ...b, in: `tab-${t.address}` }))])) {
       if (!tab.address) continue;
       const program = tab.shell ? ZSH : CLAUDE;
-      const place = { pane: `pane-${tab.address}`, tab: `tab-${tab.address}`, program };
-      data.panes.push({ ...place, terminal: tab.address, title: "", cwd: "/code/demo" });
-      data.terminals.push({ address: tab.address, state: "live", parent: tab.parent ?? null, labels: tab.labels ?? {}, program, status: tab.status, report: tab.report, records: tab.records });
+      const place = { pane: `pane-${tab.address}`, tab: tab.in ?? `tab-${tab.address}`, program };
+      data.panes.push({ ...place, name: tab.paneName ?? null, terminal: tab.address, title: "", cwd: "/code/demo" });
+      data.terminals.push({ address: tab.address, name: tab.runName ?? null, state: "live", parent: tab.parent ?? null, labels: tab.labels ?? {}, program, status: tab.status, report: tab.report, records: tab.records });
       if (tab.shell || tab.silent) continue;
       data.agents.push({ ...place, address: tab.address, space: id, status: tab.status ?? "idle" });
       data.names.set(tab.address, tab.name ?? tab.address);
@@ -60,6 +60,33 @@ test("the outermost coordinator of coordinators leads", () => {
     { address: "outer", labels: coordinator() },
   ] }]);
   assert.equal(project.lead.id, "outer");
+});
+
+test("a coordinator leads the coordinators below its plain sessions", () => {
+  const [project] = world([{ id: "deep", tabs: [
+    { address: "aside", labels: coordinator() },
+    { address: "top", labels: coordinator() },
+    { address: "middle", labels: { "fleet.parent": "top" } },
+    { address: "low", labels: coordinator({ "fleet.parent": "middle" }) },
+  ] }]);
+  assert.equal(project.lead.id, "top");
+});
+
+test("a session started from a session with no tab leads before a shell", () => {
+  const [project] = world([{
+    id: "hidden", tabs: [{ address: "prompt", shell: true }, { address: "worker", parent: "helper" }], parked: [{ address: "helper", parent: "prompt" }],
+  }]);
+  assert.equal(project.lead.id, "worker");
+  assert.deepEqual(kids(project.lead).sort(), ["helper", "tab-prompt"]);
+});
+
+test("a session shows the name given to its tab, or to its pane when it shares the tab", () => {
+  const [project] = world([{ id: "names", tabs: [
+    { address: "one", name: "Tab name", runName: "run-name" },
+    { address: "two", name: "Shared tab", paneName: "Left", beside: [{ address: "three", paneName: "Right", runName: "other-run" }, { address: "four", runName: "plain-run" }] },
+  ] }]);
+  const nameOf = (id) => project.nodes.find((n) => n.id === id).name;
+  assert.deepEqual(["one", "two", "three", "four"].map(nameOf), ["Tab name", "Left", "Right", "plain-run"]);
 });
 
 test("a coordinator leads its delegates, and a lone session leads itself", () => {

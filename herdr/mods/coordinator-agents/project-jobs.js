@@ -2,9 +2,10 @@
 // naming tabs that scripts open, giving sessions and projects their colors, publishing the order
 // `agent.next` follows, and answering the keys bound to this mod.
 
-import { agents, focused, machines, nextCommand, setAgentOrder, setShared, shared, spaces, terminals } from "herdr";
-import { machineOf } from "./grouping.js";
+import { agents, focused, nextCommand, setAgentOrder, setShared, shared, spaces, terminals } from "herdr";
+import { isOnAwayMachine } from "./project-machines.js";
 import { projectBeside, rowAt, sessionOrder } from "./project-rows.js";
+import { toggleSidebar } from "./sidebar.js";
 import { openProjectMenu } from "./start-menus.js";
 import { RETRY_MS, tabRequestRetryDue } from "./tab-requests.js";
 import { PALETTE } from "./tile.js";
@@ -19,8 +20,7 @@ function colorSpaces() {
   const all = spaces();
   const saved = shared("space.colors") ?? {};
   const ids = new Set(all.map((s) => s.id));
-  const ready = new Set(machines().filter((m) => m.layout === "ready").map((m) => m.name ?? ""));
-  const isGone = (id) => !ids.has(id) && ready.has(machineOf(id));
+  const isGone = (id) => !ids.has(id) && !isOnAwayMachine(id);
   const colors = Object.fromEntries(Object.entries(saved).filter(([id]) => !isGone(id)));
   const uses = (color) => Object.values(colors).filter((c) => c === color).length;
   const uncolored = all.filter((s) => !colors[s.id] && s.name !== HOME_SPACE);
@@ -55,6 +55,10 @@ function answerKey(list, command, cx) {
   const openLead = (project) => { if (project) list.open(project, project.lead, cx); };
   if (command === "new-project") {
     openProjectMenu(NEW_PROJECT_Y);
+    return;
+  }
+  if (command === "fold-sidebar") {
+    toggleSidebar();
     return;
   }
   if (command === "project-next" || command === "project-prev") {

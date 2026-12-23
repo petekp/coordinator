@@ -47,7 +47,7 @@ export function jumpRowsFor(view, all, kidStatus, needsUser) {
 // Tabs with no agent. The projects layout has no tab strip to find them in.
 function shellRows(filter) {
   const wanted = filter.trim().toLowerCase();
-  return otherTabs()
+  return otherTabs({ withSettled: true })
     .filter(({ name, space }) => `${name} ${space.name} shell`.toLowerCase().includes(wanted))
     .map(({ tab, space, lead, name }) => ({
       address: tab.id, tab: tab.id, name, status: null, blocked: false, isChild: false, hasPane: true,

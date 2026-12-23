@@ -33,23 +33,30 @@ function makeNode(fields) {
   };
 }
 
+// The name someone gave a session: its tab's, or its pane's when the tab holds several sessions.
+function givenName(tab, pane, program, hasTabToItself) {
+  if (!hasTabToItself) return pane?.name;
+  return tab.named && tab.name !== program?.name ? tab.name : null;
+}
+
 // One row for each agent in a pane of the Space, and one for each tab that holds no agent.
 // Together they reach every tab of the Space.
-function nodesInTabs(space, { agentsByTab, leads, terminalOf, names }) {
+function nodesInTabs(space, { agentsByTab, panesByTab, leads, terminalOf, names }) {
   return space.tabs.flatMap((tab) => {
     const place = { tab: tab.id, tabIndex: tab.index };
     const lead = leads.get(tab.id);
+    const inPanes = panesByTab.get(tab.id) ?? [];
     const running = (agentsByTab.get(tab.id) ?? []).filter((a) => !a.program?.shell);
     // An agent that has not reported a status yet is missing from agents().
-    const silent = lead?.program?.agent && !running.some((a) => a.address === lead.terminal)
-      ? [{ address: lead.terminal, pane: lead.pane, program: lead.program, status: "idle" }]
-      : [];
+    const silent = inPanes.filter((p) => p.terminal && p.program?.agent && !running.some((a) => a.address === p.terminal))
+      .map((p) => ({ address: p.terminal, pane: p.pane, program: p.program, status: "idle" }));
     const found = [...running, ...silent];
     if (found.length) {
       return found.map((a) => {
         const terminal = terminalOf.get(a.address) ?? { address: a.address, program: a.program };
         const kind = isCoordinatorLabel(terminal.labels) ? "coordinator" : "session";
-        const name = subRowName(terminal, names.has(a.address) ? names : new Map([[a.address, tabLabel(tab, lead)]]));
+        const given = givenName(tab, inPanes.find((p) => p.pane === a.pane), a.program, found.length === 1);
+        const name = subRowName(given ? { ...terminal, name: given } : terminal, names.has(a.address) ? names : new Map([[a.address, tabLabel(tab, lead)]]));
         return makeNode({ id: a.address, kind, name, ...place, pane: a.pane, terminal: a.address, program: a.program, status: statusOf(a.status), labels: terminal.labels });
       });
     }
@@ -64,17 +71,17 @@ const isRunning = (node) => node.kind === "coordinator" || node.kind === "sessio
 // The session a project opens. `nodes` are in tab order, so the first that fits is in the earliest tab.
 // A session with no tab never leads.
 function pickLead(nodes, parentOf) {
-  const parent = (node) => parentOf.get(node.id) ?? null;
+  const above = (node) => {
+    const parent = parentOf.get(node.id);
+    return parent ? [parent, ...above(parent)] : [];
+  };
+  const isOutermost = (node) => !above(node).some((n) => n.tab);
   const inTabs = nodes.filter((n) => n.tab);
   const coordinators = inTabs.filter((n) => n.kind === "coordinator");
-  const metas = coordinators.filter((n) => nodes.some((k) => k.kind === "coordinator" && parent(k) === n));
-  const isUnderMeta = (n) => {
-    for (let up = parent(n); up; up = parent(up)) if (metas.includes(up)) return true;
-    return false;
-  };
-  return metas.find((n) => !isUnderMeta(n))
-    ?? coordinators.find((n) => !parent(n))
-    ?? inTabs.find((n) => isRunning(n) && !parent(n))
+  const metas = coordinators.filter((n) => nodes.some((k) => k.kind === "coordinator" && above(k).includes(n)));
+  return metas.find((n) => !above(n).some((up) => metas.includes(up)))
+    ?? coordinators.find(isOutermost)
+    ?? inTabs.find((n) => isRunning(n) && isOutermost(n))
     ?? inTabs[0]
     ?? null;
 }
@@ -122,11 +129,12 @@ export function buildProjects({ spaces, agents, terminals, panes, names = new Ma
   const { live, parentOf: terminalParent } = resolvedParents(terminals);
   const leads = leadPanes(panes);
   const agentsByTab = Map.groupBy(agentsWithWaitingAsIdle(agents, terminals), (a) => a.tab);
+  const panesByTab = Map.groupBy(panes, (p) => p.tab);
   const spaceOfTab = new Map(spaces.flatMap((s) => s.tabs.map((tab) => [tab.id, s.id])));
   const spaceOfTerminal = new Map(panes.filter((p) => p.terminal && spaceOfTab.has(p.tab)).map((p) => [p.terminal, spaceOfTab.get(p.tab)]));
   const parked = parkedNodes(live, terminalParent, spaceOfTerminal, names);
   return spaces.map((space) => {
-    const shown = nodesInTabs(space, { agentsByTab, leads, terminalOf, names }).sort(earlierTab);
+    const shown = nodesInTabs(space, { agentsByTab, panesByTab, leads, terminalOf, names }).sort(earlierTab);
     const nodes = [...shown, ...(parked.get(space.id) ?? [])];
     const parentOf = parentsAmong(nodes, terminalParent);
     const lead = pickLead(nodes, parentOf) ?? makeNode({ id: `space:${space.id}`, kind: "tab", name: space.name });

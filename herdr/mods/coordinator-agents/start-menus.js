@@ -101,6 +101,8 @@ export class ProjectMenu {
 
   // The name is always given, so the project does not take a new name when its folder changes.
   async start(program) {
+    if (this.isStarting) return;
+    this.isStarting = true;
     const name = this.name.value().trim() || "New project";
     const { machine } = this;
     const { overlay } = props();
@@ -109,6 +111,7 @@ export class ProjectMenu {
       run("space.new", { name, folder: folder || undefined, tab: name, argv: program.run, machine: machine ?? "" });
       closeOverlay(overlay);
     } catch (e) {
+      this.isStarting = false;
       notify({ title: "The project didn't start", body: String(e.message ?? e), level: "error" });
     }
   }
