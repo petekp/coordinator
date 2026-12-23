@@ -2,7 +2,7 @@
 // Each project is a Space. Its row opens its lead session, and the lead's coordinators sit below.
 // Spaces with nothing running sit behind one line at the end. See empty-spaces.js.
 
-import { Background, div } from "gpui-kit";
+import { Background, PathBuilder, div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
@@ -37,6 +37,9 @@ export function initProjects(view, cx) {
   const shown = new MENUS[menu.kind](menu, cx);
   view.projects = { render: () => shown.render(theme()) };
 }
+
+// `bg` takes only a plain color, so a gradient is painted on a shape that fills its box.
+const fullBox = () => PathBuilder.fill().move_to(0, 0).line_to("100%", 0).line_to("100%", "100%").line_to(0, "100%").close().build();
 
 function savedFolds() {
   try { return new Map(JSON.parse(localStorage.getItem(FOLDS) ?? "[]")); } catch { return new Map(); }
@@ -189,8 +192,9 @@ class ProjectsList {
 
   fade(t) {
     const chrome = t.chrome.slice(0, 7);
+    const gradient = Background.linear_gradient(180, Background.stop(`${chrome}00`, 0), Background.stop(chrome, 1));
     return div().absolute().left(0).right(0).bottom(0).h(FADE_HEIGHT)
-      .bg(Background.linear_gradient(180, Background.stop(`${chrome}00`, 0), Background.stop(chrome, 1)));
+      .child(globalThis.window.paint_path(fullBox(), gradient).absolute().top(0).left(0).size_full());
   }
 
   header(t, isRail) {
