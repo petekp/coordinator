@@ -16,6 +16,7 @@ function world(spaces) {
       id, name, named: true, machine, index: i + 1, folder: "/code",
       tabs: tabs.map((tab, at) => ({ id: tab.id ?? `tab-${tab.address}`, index: at + 1, name: tab.name ?? tab.address ?? tab.id, named: true, settled: Boolean(tab.settled) })),
     });
+    for (const tab of tabs.filter((t) => t.mod)) data.panes.push({ pane: `pane-${tab.id}`, tab: tab.id, mod: tab.mod, terminal: null, title: tab.mod, name: null });
     for (const tab of tabs.flatMap((t) => [t, ...(t.beside ?? []).map((b) => ({ ...b, in: `tab-${t.address}` }))])) {
       if (!tab.address) continue;
       const program = tab.shell ? ZSH : CLAUDE;
@@ -137,6 +138,15 @@ test("a project with no session opens its first shell, and one with no tabs open
   assert.deepEqual(kids(shells.lead), ["tab-second"]);
   assert.equal(bare.lead.id, "space:far/bare");
   assert.deepEqual(shown(bare), ["space:far/bare"]);
+});
+
+test("a project is empty only when every pane in it is a mod's own", () => {
+  const projects = world([
+    { id: "left", tabs: [{ id: "inbox", mod: "inbox" }] },
+    { id: "shell", tabs: [{ id: "notes", mod: "inbox" }, { address: "prompt", shell: true }] },
+    { id: "loading", tabs: [{ id: "unread" }] },
+  ]);
+  assert.deepEqual(projects.filter((p) => p.isEmpty).map((p) => p.id), ["left"]);
 });
 
 test("every tab has a row that opens it", () => {
