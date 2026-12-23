@@ -11,7 +11,7 @@ const LINE_HEIGHT = 30;
 const ROW_HEIGHT = 28;
 const ROW_INDENT = 36;
 
-function groupLine(t, list, count) {
+export function emptyLine(t, list, count) {
   const isOpen = list.isEmptyOpen;
   return h_flex().id("empty-spaces").h(LINE_HEIGHT).pl(7).pr(8).gap(9).flex_none().items_center().rounded(8)
     .text_size(12.5).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.muted))
@@ -23,14 +23,14 @@ function groupLine(t, list, count) {
 }
 
 function closeButton(t, space) {
-  return h_flex().id(`close-${space.id}`).size(20).flex_none().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
+  return h_flex().id(`close-${space.id}`).size(20).mr(-3).flex_none().items_center().justify_center().rounded(5).text_color(t.dim).cursor_pointer()
     .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`Close ${space.name}`)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); run("space.close", { id: space.id }); })
     .child(svg("mods/workspace-chrome/x.svg").size(11));
 }
 
-function emptyRow(t, list, space, isOn) {
+export function emptyRow(t, list, space, isOn) {
   const key = `empty-${space.id}`;
   return h_flex().id(key).h(ROW_HEIGHT).pl(ROW_INDENT).pr(8).gap(8).flex_none().items_center().rounded(8)
     .text_size(13.5).text_color(isOn ? t.foreground : t.muted).cursor_pointer()
@@ -44,10 +44,4 @@ function emptyRow(t, list, space, isOn) {
     .when(list.pointed === key, (el) => el
       .child(plusButton(t, list, `add-${space.id}`, "New session or shell", (y) => openSessionMenu(space, y)).size(20).rounded(5))
       .child(closeButton(t, space)));
-}
-
-export function emptySpaceItems(t, list, empty) {
-  if (!empty.length) return [];
-  const rows = list.isEmptyOpen ? empty.map((s) => emptyRow(t, list, s, s.id === list.emptyOnScreen)) : [];
-  return [groupLine(t, list, empty.length), ...rows];
 }

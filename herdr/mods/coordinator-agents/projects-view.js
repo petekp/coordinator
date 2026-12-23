@@ -6,7 +6,7 @@ import { Background, div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
-import { emptySpaceItems } from "./empty-spaces.js";
+import { emptyLine, emptyRow } from "./empty-spaces.js";
 import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
@@ -63,7 +63,6 @@ class ProjectsList {
     this.pointed = null;
     this.pointedCount = null;
     this.isEmptyOpen = false;
-    this.emptyOnScreen = null;
     this.card = null;
     this.cardTurn = 0;
     startJobs(this, cx);
@@ -148,6 +147,7 @@ class ProjectsList {
   }
 
   // Going to a session by any route opens the rows that hide it and scrolls to its row.
+  // `onScreen` can also be a Space with nothing running.
   followScreen(projects, onScreen, isRail) {
     if (!onScreen) return false;
     const isFirstLook = !this.followed;
@@ -158,13 +158,6 @@ class ProjectsList {
     return moved;
   }
 
-  // Going to a Space with nothing running opens the line that hides it.
-  followEmpty(empty) {
-    const id = empty.find((s) => s.id === focused()?.space)?.id ?? null;
-    if (id && id !== this.emptyOnScreen) this.isEmptyOpen = true;
-    this.emptyOnScreen = id;
-  }
-
   render() {
     const t = theme();
     const isRail = narrow();
@@ -173,9 +166,9 @@ class ProjectsList {
     const empty = every.filter((p) => p.isEmpty);
     this.shownProjects = projects;
     runJobs(this, projects);
-    const onScreen = this.onScreen(projects);
+    const onScreen = this.onScreen(projects) ?? empty.find((s) => s.id === focused()?.space)?.id ?? null;
     const moved = this.followScreen(projects, onScreen, isRail);
-    this.followEmpty(empty);
+    if (moved && empty.some((s) => s.id === onScreen)) this.isEmptyOpen = true;
     const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen, empty);
     if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
@@ -229,8 +222,11 @@ class ProjectsList {
       }
       isAfterOpenProject = rows.length > 1;
     }
-    const emptyItems = emptySpaceItems(t, this, empty);
-    if (emptyItems.length) items.push(div().h(8).flex_none(), ...emptyItems);
+    if (empty.length) items.push(div().h(8).flex_none(), emptyLine(t, this, empty.length));
+    for (const space of this.isEmptyOpen ? empty : []) {
+      if (space.id === onScreen) shownAt = items.length;
+      items.push(emptyRow(t, this, space, space.id === onScreen));
+    }
     const machines = this.machines.rows(t);
     if (machines.length) items.push(div().h(8).flex_none(), ...machines);
     return { items, shownAt };
