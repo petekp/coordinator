@@ -22,3 +22,10 @@ export function title(tab, l) {
   const telling = live && live !== (l?.terminal ?? l?.address) && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
   return (tab.name === prog || !tab.named) && telling ? live : tab.name;
 }
+
+// The name of a tab with no agent: its title, or its program and folder when the title is only a number.
+export function tabLabel(tab, lead) {
+  const named = title(tab, lead);
+  const folder = lead?.cwd?.replace(/\/+$/, "").split("/").pop();
+  return /^\d+$/.test(named) ? [lead?.program?.name, folder].filter(Boolean).join(" · ") || named : named;
+}

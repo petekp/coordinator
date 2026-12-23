@@ -12,37 +12,11 @@ import { initJumper, jumpRowsFor, jumpTo, renderJumper } from "./jumper.js";
 import { agentsWithWaitingAsIdle, waitingAsIdle } from "./waiting.js";
 import { RETRY_MS, tabRequestRetryDue, tabRequestSteps } from "./tab-requests.js";
 import { agentMenu, sortMenu, sortOf } from "./menus.js";
+import { INBOX_COUNTS, STOP_ICON, STOP_LABEL } from "./inbox-labels.js";
+import { narrow, toggleSidebar } from "./sidebar.js";
+import { initProjects } from "./projects-view.js";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, machines, run, hc, theme, settings, shared, setShared, setAgentOrder, openOverlay, props, window, layout } from "herdr";
-
-// What the inbox plugin reports on a session's terminal: the Asks, Finds and PRs
-// counts. The colors are the inbox's own, for dark and light appearances.
-const INBOX_COUNTS = [
-  ["inbox.needs-you", "#ffc107", "#745417"],
-  ["inbox.findings", "#cab0ff", "#7b00e8"],
-  ["inbox.prs", "#8cc8c0", "#006363"],
-];
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-// The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
-const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
-
-// To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
-function toggleSidebar() {
-  const width = find(layout(), "sidebar")?.size?.px;
-  if (!narrow()) setShared("sidebar.width", width);
-  // Mods edited before the rail went by width still read the flag.
-  setShared("sidebar.collapsed", !narrow());
-  run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
-}
+import { agents, terminals, panes, focused, spaces, machines, run, hc, theme, settings, shared, setShared, setAgentOrder, openOverlay, props } from "herdr";
 
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -56,9 +30,6 @@ const kidStatus = (k, listed) => {
 // errored agent, or a finished turn. Findings and PRs don't count.
 const needsUser = (status, labels) =>
   Boolean(labels?.["inbox.needs-you"] || labels?.["inbox.stop"]) || status === "blocked" || status === "error" || status === "done";
-// Why the inbox plugin says a session stopped, such as "! API error: resume".
-const STOP_LABEL = "inbox.stop";
-const STOP_ICON = "mods/coordinator-agents/circle-alert.svg";
 // How a row shows that it waits on the user: its name turns `foreground`, as the row on screen does,
 // and a blocked agent's status is a hollow ring in WAITING_RING instead of a filled dot.
 const nameColor = (t, { on, waiting }) => (on || waiting ? t.foreground : t.muted);
@@ -88,6 +59,7 @@ const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
 export default class Agents extends View {
   init(_props, cx) {
+    if (props()?.view === "projects") return initProjects(this, cx);
     if (props()?.newMenu) return initNewMenu(this, cx);
     if (props()?.sortMenu || props()?.agentMenu) return;
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -416,6 +388,7 @@ export default class Agents extends View {
   }
 
   render(cx) {
+    if (this.projects) return this.projects.render(cx);
     const t = theme();
     if (props()?.sortMenu) return sortMenu(t);
     if (props()?.agentMenu) return agentMenu(t, props().agentMenu);

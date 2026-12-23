@@ -2,25 +2,22 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, panes, spaces, focused, run } from "herdr";
 import { icon } from "./icon.js";
-import { leadPanes, title } from "./tab-names.js";
+import { leadPanes, tabLabel } from "./tab-names.js";
 
 export const OTHER_TABS_GROUP = "other-tabs";
 
 // Tabs with no agent, in space order: they have no row in the agents list.
 // Two in one space that would read the same get their position added.
-// A settled tab (put away on this screen) is left out unless it is the shown one.
-export function otherTabs() {
+// A settled tab (put away on this screen) is left out unless it is the shown one or `withSettled` is set.
+export function otherTabs({ withSettled = false } = {}) {
   const shownTab = focused()?.tab;
   const agentTabs = new Set(agents().map((a) => a.tab));
   const leads = leadPanes(panes());
   const found = spaces().flatMap((space) => space.tabs
-    .filter((tab) => !agentTabs.has(tab.id) && (!tab.settled || tab.id === shownTab))
+    .filter((tab) => !agentTabs.has(tab.id) && (withSettled || !tab.settled || tab.id === shownTab))
     .map((tab) => {
       const lead = leads.get(tab.id);
-      const named = title(tab, lead);
-      const folder = lead?.cwd?.replace(/\/+$/, "").split("/").pop();
-      const name = /^\d+$/.test(named) ? [lead?.program?.name, folder].filter(Boolean).join(" · ") || named : named;
-      return { other: true, status: null, address: tab.id, tab, space, lead, name };
+      return { other: true, status: null, address: tab.id, tab, space, lead, name: tabLabel(tab, lead) };
     }));
   const readings = Map.groupBy(found, (o) => `${o.space.id}\u0000${o.name}`);
   return found.map((o) => (readings.get(`${o.space.id}\u0000${o.name}`).length > 1 ? { ...o, name: `${o.name} #${o.tab.index}` } : o));
