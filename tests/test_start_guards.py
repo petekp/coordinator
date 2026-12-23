@@ -190,6 +190,7 @@ esac
     def test_a_codex_waiting_screen_is_reported_with_its_tab_and_never_answered(self):
         work = self.sb.root / "wt"
         work.mkdir()
+        self.brief.write_text(f"# Brief\n\nThe screen reads:\n{CODEX_HOOKS_SCREEN}")
         waiting = dict(make_terminal("t2", "d1", "demo", "working"), state="live", status=None, exit_code=None,
                        foreground={"pid": 1001, "argv": ["/opt/codex/bin/codex", "--no-daemon"]})
         started = self.start(work, "--agent", "codex",

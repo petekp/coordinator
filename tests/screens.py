@@ -22,6 +22,15 @@ CLAUDE_CODE_SAFETY_CHECK_SCREEN = (" Accessing workspace:\n\n /home/user/work/re
                             "created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n")
 CODEX_WORKING_SCREEN = "› Read /home/user/work/repo/.scratch/BRIEF.md and do what it says.\n\n• Working (3s • esc to interrupt)\n"
 
+# A turn that has ended, with a reply that quotes all of Codex's startup screens.
+CODEX_REPLIED_SCREEN = (
+    "› Read /home/user/work/repo/.scratch/BRIEF.md and do what it says.\n\n\n"
+    "• The brief quotes: Continue only if you trust these files. Trust all and continue. Skip until next\n"
+    "  version.\n\n  Worked for <1s • 9:41 PM\n\n"
+    + "─" * 100 + "\n› Ask Codex to do anything\n" + "─" * 100 + "\n"
+    "  gpt-5 default · /home/user/work/repo\n  ← for agents · ? for shortcuts\n"
+)
+
 ACCOUNT_DIALOG_SCREEN = """  This session belongs to another account
 
   Started as    first@example.com
