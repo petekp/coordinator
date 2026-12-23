@@ -1,4 +1,4 @@
-// The sidebar block's width, and the switch between its full width and its rail.
+// What the sidebar holds, its width, and the switch between its full width and its rail.
 
 import { layout, run, setShared, shared, window } from "herdr";
 
@@ -9,6 +9,13 @@ function find(node, id) {
     if (found) return found;
   }
   return null;
+}
+
+// Whether the layout on screen lists projects in place of Spaces, agents and tabs.
+export function showsProjects(node = layout()) {
+  const { mod, props } = node?.content ?? {};
+  const isProjectsList = mod === "coordinator-agents" && props?.view === "projects";
+  return isProjectsList || (node?.children ?? []).some((child) => showsProjects(child));
 }
 
 export const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;

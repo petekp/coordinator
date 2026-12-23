@@ -7,6 +7,8 @@ import { agents, closeOverlay, panes, props, run, terminals } from "herdr";
 import { LABEL, indexOf, palette } from "./colors.js";
 import { buildJumpRowElement, buildJumpRows } from "./grouping.js";
 import { agentsWithWaitingAsIdle } from "./waiting.js";
+import { otherTabs } from "./other-tabs.js";
+import { showsProjects } from "./sidebar.js";
 import { spaceTile } from "./tile.js";
 
 const JUMP_ROW_HEIGHT = 30;
@@ -35,16 +37,29 @@ export function jumpRowsFor(view, all, kidStatus, needsUser) {
   const paneByTerminal = new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p.pane]));
   const { list } = view.ordered(all, false);
   const names = view.names(every);
-  return buildJumpRows({
+  const agentRows = buildJumpRows({
     all, topAgents: list, namesByAddress: names, listedStatus: view.listed,
     agentByAddress, paneByTerminal, filter: view.filter, kidStatusFn: kidStatus, needsUserFn: needsUser,
   });
+  return showsProjects() ? [...agentRows, ...shellRows(view.filter)] : agentRows;
+}
+
+// Tabs with no agent. The projects layout has no tab strip to find them in.
+function shellRows(filter) {
+  const wanted = filter.trim().toLowerCase();
+  return otherTabs()
+    .filter(({ name, space }) => `${name} ${space.name} shell`.toLowerCase().includes(wanted))
+    .map(({ tab, space, lead, name }) => ({
+      address: tab.id, tab: tab.id, name, status: null, blocked: false, isChild: false, hasPane: true,
+      a: { space: space.id, space_name: space.name, program: lead?.program ?? null, focused: Boolean(lead?.focused) },
+    }));
 }
 
 export function jumpTo(view, r) {
   if (!r) return;
   closeOverlay(props().overlay);
-  if (r.hasPane) run("pane.focus", r.pane ? { pane: r.pane } : { terminal: r.address });
+  if (r.tab) run("tab.select", { id: r.tab });
+  else if (r.hasPane) run("pane.focus", r.pane ? { pane: r.pane } : { terminal: r.address });
   else view.peek(r.address);
 }
 
