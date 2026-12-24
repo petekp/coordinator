@@ -198,7 +198,11 @@ def cut_out(rows):
         r, g, b = rgb
         clean = (r, g - extra, b) if is_green else (r - extra, g, b - extra)
         return (*clean, round(alpha * 255))
-    return with_solid_edges([[pixel(p) for p in row] for row in rows])
+    cut = [[pixel(p) for p in row] for row in rows]
+    alphas = [p[3] for row in cut for p in row]
+    if sum(0 < a < 255 for a in alphas) > alphas.count(255):
+        raise UnusableImage("The image's background is too close to the subject's own color. Try again.")
+    return with_solid_edges(cut)
 
 
 def with_solid_edges(rows):
@@ -231,8 +235,9 @@ def square_around_subject(rows):
 
 
 def sips(*args):
+    """Runs sips with `--out <file>` as its last two arguments. It exits 0 even when it wrote nothing."""
     done = subprocess.run(["sips", *args], capture_output=True, text=True)
-    if done.returncode:
+    if done.returncode or not os.path.exists(args[-1]):
         raise IconError("macOS could not convert the image. " + done.stderr.strip()[-200:])
 
 
@@ -262,6 +267,8 @@ def main():
             logo = None
             if args.like:
                 logo = os.path.join(folder, "reference.png")
+                if not os.path.exists(args.like):
+                    raise IconError(f"The logo {args.like} is gone. Pick it again.")
                 sips("-s", "format", "png", "-Z", "1024", args.like, "--out", logo)
             draw(" ".join(args.subject.split()), args.out, folder, logo)
     except (IconError, OSError) as e:

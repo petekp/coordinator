@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import os
 import struct
 import sys
@@ -40,6 +41,10 @@ class CutOutTest(unittest.TestCase):
     def test_a_picture_with_no_plain_background_is_refused(self):
         with self.assertRaises(make_icon.UnusableImage):
             make_icon.cut_out(picture((120, 120, 120), CORAL))
+
+    def test_a_subject_close_to_the_background_color_is_refused(self):
+        with self.assertRaises(make_icon.UnusableImage):
+            make_icon.cut_out(picture(GREEN, (60, 180, 60)))
 
     def test_the_picture_is_cropped_to_a_square_around_the_subject(self):
         rows = make_icon.square_around_subject(make_icon.cut_out(picture(GREEN, CORAL)))
@@ -129,6 +134,22 @@ class DrawTest(unittest.TestCase):
         tries, problem = self.draw([(None, "You are not signed in.")])
         self.assertEqual(tries, 1)
         self.assertIn("not signed in", problem)
+
+
+class MainTest(unittest.TestCase):
+    def test_a_missing_logo_stops_it_before_agy_runs(self):
+        with mock.patch.object(sys, "argv", ["make_icon.py", "--like=/nowhere/kite.png", "--", "a kite", "out.png"]), \
+                mock.patch.object(make_icon.shutil, "which", return_value="/usr/bin/sips"), \
+                mock.patch.object(make_icon.signal, "signal"), \
+                mock.patch.object(make_icon, "ask_agy") as asked, \
+                mock.patch.object(sys, "stderr", io.StringIO()) as said:
+            try:
+                code = make_icon.main()
+            except SystemExit as e:
+                code = e.code
+        self.assertTrue(code)
+        self.assertIn("kite.png is gone", said.getvalue())
+        asked.assert_not_called()
 
 
 if __name__ == "__main__":
