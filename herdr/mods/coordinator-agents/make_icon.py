@@ -27,6 +27,8 @@ WORKING_SIZE = 512
 EDGE = 3
 TRIES = 3
 SECONDS_PER_TRY = 120
+# An app opened from the Dock can lack these folders in its PATH. agy's installers use them.
+INSTALL_FOLDERS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 SAVED_IMAGES = "~/.gemini/antigravity-cli/brain/*/"
 STYLE = "in the glossy, softly lit 3D style of a phone emoji, rich color, smooth rounded volumes"
 
@@ -78,16 +80,21 @@ def stop(agy):
             pass
 
 
+def find_agy():
+    folders = [os.environ.get("PATH", os.defpath), *map(os.path.expanduser, INSTALL_FOLDERS)]
+    found = shutil.which("agy", path=os.pathsep.join(folders))
+    if not found:
+        raise IconError("The Antigravity CLI (agy) is not installed.")
+    return found
+
+
 def ask_agy(subject, folder, logo):
     """One request. Returns the image's path, or None with what agy said."""
     name = "icon_" + uuid.uuid4().hex[:12]
     log_path = os.path.join(folder, name + ".log")
-    command = ["agy", "--model", "gemini-4-neon-low", "--print-timeout", f"{SECONDS_PER_TRY}s", "-p", request(subject, name, logo)]
+    command = [find_agy(), "--model", "gemini-4-neon-low", "--print-timeout", f"{SECONDS_PER_TRY}s", "-p", request(subject, name, logo)]
     with open(log_path, "w") as log:
-        try:
-            agy = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-        except FileNotFoundError:
-            raise IconError("The Antigravity CLI (agy) is not installed.")
+        agy = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     deadline = time.monotonic() + SECONDS_PER_TRY
     try:
         while time.monotonic() < deadline:
