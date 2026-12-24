@@ -23,6 +23,8 @@ import zlib
 
 SIZE = 160
 WORKING_SIZE = 512
+# How far, in pixels, a soft edge looks for the subject's own color.
+EDGE = 3
 TRIES = 3
 SECONDS_PER_TRY = 120
 SAVED_IMAGES = "~/.gemini/antigravity-cli/brain/*/"
@@ -196,7 +198,24 @@ def cut_out(rows):
         r, g, b = rgb
         clean = (r, g - extra, b) if is_green else (r - extra, g, b - extra)
         return (*clean, round(alpha * 255))
-    return [[pixel(p) for p in row] for row in rows]
+    return with_solid_edges([[pixel(p) for p in row] for row in rows])
+
+
+def with_solid_edges(rows):
+    """Gives each soft edge pixel the color of the solid pixels near it, since its own is part background."""
+    height, width = len(rows), len(rows[0])
+
+    def near(x, y):
+        return [rows[j][i] for j in range(max(0, y - EDGE), min(height, y + EDGE + 1))
+                for i in range(max(0, x - EDGE), min(width, x + EDGE + 1)) if rows[j][i][3] == 255]
+
+    def pixel(x, y):
+        if rows[y][x][3] in (0, 255):
+            return rows[y][x]
+        solid = near(x, y)
+        color = [sum(p[i] for p in solid) // len(solid) for i in range(3)] if solid else rows[y][x][:3]
+        return (*color, rows[y][x][3])
+    return [[pixel(x, y) for x in range(width)] for y in range(height)]
 
 
 def square_around_subject(rows):

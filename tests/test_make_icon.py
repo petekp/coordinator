@@ -28,12 +28,14 @@ class CutOutTest(unittest.TestCase):
             self.assertEqual(rows[20][20], (*subject, 255))
             self.assertEqual(rows[2][2][3], 0)
 
-    def test_a_soft_edge_loses_the_background_color(self):
-        rows = picture(GREEN, CORAL)
-        rows[20][9] = tuple((a + b) // 2 for a, b in zip(GREEN, CORAL))
-        r, g, b, alpha = make_icon.cut_out(rows)[20][9]
-        self.assertLessEqual(g, max(r, b))
-        self.assertTrue(0 < alpha < 255)
+    def test_a_soft_edge_takes_the_color_of_the_subject(self):
+        gold = (240, 180, 60)
+        for background, subject in ((GREEN, gold), (MAGENTA, MINT)):
+            rows = picture(background, subject)
+            rows[20][9] = tuple((a + b) // 2 for a, b in zip(background, subject))
+            *color, alpha = make_icon.cut_out(rows)[20][9]
+            self.assertEqual(tuple(color), subject)
+            self.assertTrue(0 < alpha < 255)
 
     def test_a_picture_with_no_plain_background_is_refused(self):
         with self.assertRaises(make_icon.UnusableImage):
