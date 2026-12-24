@@ -297,10 +297,6 @@ def remove(args):
         return refuse(f"{len(dirty)} uncommitted files:\n" + "\n".join(dirty[:20]))
     if unsaved and not args.park:
         return refuse("commits on no remote or base branch; pass --park to keep the branch")
-    pr_state, pr_label = pr_summary(branch_prs(repo, branch, prs))
-    if branch and not args.park and not branch_finished(repo, branch, bases, pr_state)[0]:
-        return refuse(f"the work on {branch} is not merged or closed ({pr_label or 'no PR found'}); "
-                      "pass the report's --base if it had one, or --park to keep the branch")
     unknown_cwd = [s["name"] for s in sessions if not s.get("cwd")]
     if unknown_cwd:
         return refuse(f"live agent working directory unknown ({', '.join(unknown_cwd)}), so removing this worktree is not safe")
@@ -309,6 +305,10 @@ def remove(args):
     pids = processes_inside(procs, path)
     if pids:
         return refuse("processes still run here: " + "; ".join(pids))
+    pr_state, pr_label = pr_summary(branch_prs(repo, branch, prs))
+    if branch and not args.park and not branch_finished(repo, branch, bases, pr_state)[0]:
+        return refuse(f"the work on {branch} is not merged or closed ({pr_label or 'no PR found'}); "
+                      "pass the report's --base if it had one, or --park to keep the branch")
     ignored = ignored_paths(path)
     if ignored is None:
         return refuse("git ls-files failed, so the ignored files to keep are unknown")
