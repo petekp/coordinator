@@ -48,17 +48,33 @@ function withFold(hand, key, choice) {
   return next;
 }
 
+const isOpen = (project, hand) => shownKids(project, project.lead, hand).length > 0;
+const hidesSome = (project, node, hand) => shownKids(project, node, hand).length < node.kids.length;
+
 // The project's tile folds everything away, then goes back to what shows by default.
 export function toggleProject(project, hand) {
-  const isOpen = shownKids(project, project.lead, hand).length > 0;
   const hasDefault = shownByDefault(project, project.lead).length > 0;
-  return withFold(hand, project.id, isOpen ? false : hasDefault ? null : true);
+  return withFold(hand, project.id, isOpen(project, hand) ? false : hasDefault ? null : true);
 }
 
 // A row's count shows every child, then goes back to what shows by default.
 export function toggleCount(project, node, hand) {
-  const hidesSome = shownKids(project, node, hand).length < node.kids.length;
-  return withFold(hand, foldKey(project, node), hidesSome ? true : null);
+  return withFold(hand, foldKey(project, node), hidesSome(project, node, hand) ? true : null);
+}
+
+// Folds or opens every project, to match the one clicked.
+export function toggleEveryProject(projects, clicked, hand) {
+  const wasOpen = isOpen(clicked, hand);
+  return projects.filter((p) => p.lead.kids.length > 0 && isOpen(p, hand) === wasOpen)
+    .reduce((next, p) => toggleProject(p, next), hand);
+}
+
+// Opens or puts away the children behind every row's count, to match the one clicked.
+export function toggleEveryCount(projects, project, node, hand) {
+  const didHide = hidesSome(project, node, hand);
+  return projects.flatMap((p) => p.nodes.map((n) => [p, n]))
+    .filter(([p, n]) => n.kids.length > 0 && hidesSome(p, n, hand) === didHide)
+    .reduce((next, [p, n]) => toggleCount(p, n, next), hand);
 }
 
 // Opens every row that hides the session. They stay open.

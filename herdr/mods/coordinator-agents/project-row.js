@@ -46,7 +46,7 @@ function countBadge(t, list, row) {
     .tooltip(row.count ? `Show ${row.count} more` : `Hide ${row.extra}`)
     .on_hover((hovered, cx) => list.pointCount(id, hovered, cx))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); list.toggleCount(row, cx); })
+    .on_click((e, cx) => { cx.stop_propagation(); list.toggleCount(row, e.modifiers.alt, cx); })
     .child(h_flex().h(14).px(4).rounded(4).border(1).border_color(isBright ? t.dim : t.border).items_center().text_size(10.5).child(label));
 }
 
@@ -60,7 +60,7 @@ function projectTile(t, list, row, isPointed) {
   return h_flex().id(`fold-${project.id}`).size(20).flex_none().items_center().justify_center().rounded(5.6)
     .hover((s) => s.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); list.toggleProject(project, cx); })
+    .on_click((e, cx) => { cx.stop_propagation(); list.toggleProject(project, e.modifiers.alt, cx); })
     .child(isPointed
       ? svg(chevron(isOpen)).size(11).text_color(t.muted)
       : marks.length ? dotsTile(t, project, marks) : spaceTile(t, project, 20));

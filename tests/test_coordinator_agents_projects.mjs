@@ -1,51 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildProjects, canLead, canSwap } from "../herdr/mods/coordinator-agents/projects.js";
+import { canLead, canSwap } from "../herdr/mods/coordinator-agents/projects.js";
 import {
-  dropPlace, openTo, projectBeside, projectMark, questions, rowAt, rowMark, rowsOf, sessionOrder, shownRow, tileMarks, toggleCount, toggleProject,
+  dropPlace, projectBeside, projectMark, questions, rowAt, rowMark, rowsOf, sessionOrder, tileMarks, toggleCount,
 } from "../herdr/mods/coordinator-agents/project-rows.js";
-
-const CLAUDE = { key: "claude", name: "Claude Code", agent: true, shell: false };
-const ZSH = { key: "shell", name: "zsh", agent: false, shell: true };
-const coordinator = (labels = {}) => ({ "fleet.role": "coordinator", ...labels });
-
-function world(spaces) {
-  const data = { spaces: [], agents: [], terminals: [], panes: [], names: new Map() };
-  spaces.forEach(({ id, name = id, machine = null, tabs = [], parked = [] }, i) => {
-    data.spaces.push({
-      id, name, named: true, machine, index: i + 1, folder: "/code",
-      tabs: tabs.map((tab, at) => ({ id: tab.id ?? `tab-${tab.address}`, index: at + 1, name: tab.name ?? tab.address ?? tab.id, named: true, settled: Boolean(tab.settled) })),
-    });
-    for (const tab of tabs.filter((t) => t.mod)) data.panes.push({ pane: `pane-${tab.id}`, tab: tab.id, mod: tab.mod, terminal: null, title: tab.mod, name: null });
-    for (const tab of tabs.flatMap((t) => [t, ...(t.beside ?? []).map((b) => ({ ...b, in: `tab-${t.address}` }))])) {
-      if (!tab.address) continue;
-      const program = tab.shell ? ZSH : CLAUDE;
-      const place = { pane: `pane-${tab.address}`, tab: tab.in ?? `tab-${tab.address}`, program };
-      data.panes.push({ ...place, name: tab.paneName ?? null, terminal: tab.address, title: "", cwd: "/code/demo" });
-      data.terminals.push({ address: tab.address, name: tab.runName ?? null, state: "live", parent: tab.parent ?? null, labels: tab.labels ?? {}, program, status: tab.status, report: tab.report, records: tab.records });
-      if (tab.shell || tab.silent) continue;
-      data.agents.push({ ...place, address: tab.address, space: id, status: tab.status ?? "idle" });
-      data.names.set(tab.address, tab.name ?? tab.address);
-    }
-    for (const t of parked) data.terminals.push({ state: "live", labels: {}, program: CLAUDE, status: "idle", ...t });
-  });
-  return buildProjects(data);
-}
-
-const kids = (node) => node.kids.map((k) => k.id);
-const shown = (project, hand = new Map()) => rowsOf(project, hand).map((r) => r.node.id);
-
-const studio = () => world([{
-  id: "studio",
-  tabs: [
-    { address: "web", labels: coordinator({ "fleet.parent": "chief" }) },
-    { address: "app", labels: coordinator({ "fleet.parent": "chief" }) },
-    { address: "chief", labels: coordinator() },
-    { address: "scout", labels: { "fleet.parent": "chief" } },
-    { address: "fix", parent: "web", labels: { "fleet.parent": "web" } },
-    { address: "server", shell: true },
-  ],
-}])[0];
+import { coordinator, kids, shown, studio, world } from "./helpers/projects_world.mjs";
 
 test("a coordinator of coordinators leads its project from any tab", () => {
   const project = studio();
@@ -187,62 +146,11 @@ test("a session with no pane sits under its parent, in its parent's project", ()
   assert.equal(canLead(project, "helper"), false);
 });
 
-test("a project shows its coordinators and keeps the rest behind counts", () => {
-  const project = studio();
-  const rows = rowsOf(project, new Map());
-  assert.deepEqual(rows.map((r) => [r.node.id, r.count]), [["chief", 2], ["web", 1], ["app", 0]]);
-});
-
-test("a tile folds everything and then goes back, and a count shows everything and then goes back", () => {
-  const project = studio();
-  const folded = toggleProject(project, new Map());
-  assert.deepEqual(shown(project, folded), ["chief"]);
-  assert.deepEqual(shown(project, toggleProject(project, folded)), ["chief", "web", "app"]);
-  const all = toggleCount(project, project.lead, new Map());
-  assert.deepEqual(shown(project, all), ["chief", "scout", "tab-server", "web", "app"]);
-  assert.deepEqual(shown(project, toggleCount(project, project.lead, all)), ["chief", "web", "app"]);
-});
-
-test("a tile opens the sessions of a project with no coordinators", () => {
-  const [project] = world([{ id: "garden", tabs: [{ address: "plan", labels: coordinator() }, { address: "seed", labels: { "fleet.parent": "plan" } }] }]);
-  assert.deepEqual(shown(project), ["plan"]);
-  assert.deepEqual(shown(project, toggleProject(project, new Map())), ["plan", "seed"]);
-});
-
-test("a coordinator that holds only coordinators opens and closes again", () => {
-  const [project] = world([{ id: "levels", tabs: [
-    { address: "top", labels: coordinator() },
-    { address: "middle", labels: coordinator({ "fleet.parent": "top" }) },
-    { address: "low", labels: coordinator({ "fleet.parent": "middle" }) },
-    { address: "deep", labels: coordinator({ "fleet.parent": "low" }) },
-  ] }]);
-  const middle = project.lead.kids[0];
-  const low = middle.kids[0];
-  const countsOf = (hand) => rowsOf(project, hand).map((r) => [r.node.id, r.count, r.extra]);
-  const closed = [["top", 0, 0], ["middle", 1, 0]];
-  assert.deepEqual(countsOf(new Map()), closed);
-  const open = toggleCount(project, low, toggleCount(project, middle, new Map()));
-  assert.deepEqual(countsOf(open), [["top", 0, 0], ["middle", 0, 1], ["low", 0, 1], ["deep", 0, 0]]);
-  const lowClosed = toggleCount(project, low, open);
-  assert.deepEqual(countsOf(lowClosed), [["top", 0, 0], ["middle", 0, 1], ["low", 1, 0]]);
-  assert.deepEqual(countsOf(toggleCount(project, middle, lowClosed)), closed);
-});
-
 test("a session that ended with an error waits, and is told apart from one that asks permission", () => {
   const [project] = world([{ id: "states", tabs: [{ address: "main" }, { address: "broken", status: "error" }, { address: "asking", status: "blocked" }] }]);
   const stateOf = (id) => project.nodes.filter((n) => n.id === id).map((n) => [n.status, n.hasError])[0];
   assert.deepEqual(stateOf("broken"), ["blocked", true]);
   assert.deepEqual(stateOf("asking"), ["blocked", false]);
-});
-
-test("a hidden session is marked on the row that hides it until going to it opens its rows", () => {
-  const project = studio();
-  assert.equal(shownRow(rowsOf(project, new Map()), "fix").node.id, "web");
-  const folded = toggleProject(project, new Map());
-  assert.equal(shownRow(rowsOf(project, folded), "fix").node.id, "chief");
-  const opened = openTo(project, "fix", new Map());
-  assert.deepEqual(shown(project, opened), ["chief", "web", "fix", "app"]);
-  assert.deepEqual(openTo(project, "app", new Map()), new Map());
 });
 
 const node = (fields = {}) => ({ kind: "session", status: "rest", needs: 0, stop: null, kids: [], ...fields });
