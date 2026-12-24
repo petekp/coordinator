@@ -5,11 +5,12 @@ import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { settings } from "herdr";
 import { INBOX_COUNTS } from "./inbox-labels.js";
+import { iconPath, isDrawing } from "./project-icons.js";
 import { dotsTile, markElement } from "./project-marks.js";
 import { questions, rowMark, tileMarks, waits } from "./project-rows.js";
 import { openRowMenu } from "./row-menu.js";
 import { openSessionMenu } from "./start-menus.js";
-import { spaceTile } from "./tile.js";
+import { projectIcon } from "./tile.js";
 
 const ROW_HEIGHT = 34;
 const LINED_ROW_HEIGHT = 26;
@@ -50,20 +51,22 @@ function countBadge(t, list, row) {
     .child(h_flex().h(14).px(4).rounded(4).border(1).border_color(isBright ? t.dim : t.border).items_center().text_size(10.5).child(label));
 }
 
+// A folded project shows its coordinators' dots, unless it has its own icon.
 // Pointing at a project that has anything under it turns its tile into a chevron that folds it.
 function projectTile(t, list, row, isPointed) {
   const { project, node } = row;
   const isOpen = row.kids.length > 0;
   const canFold = node.kids.length > 0;
-  const marks = isOpen ? [] : tileMarks(project);
-  if (!canFold) return spaceTile(t, project, 20);
+  const hasIcon = Boolean(iconPath(project.id)) || isDrawing(project.id);
+  const marks = isOpen || hasIcon ? [] : tileMarks(project);
+  if (!canFold) return projectIcon(t, project, 20);
   return h_flex().id(`fold-${project.id}`).size(20).flex_none().items_center().justify_center().rounded(5.6)
     .hover((s) => s.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((e, cx) => { cx.stop_propagation(); list.toggleProject(project, e.modifiers.alt, cx); })
     .child(isPointed
       ? svg(chevron(isOpen)).size(11).text_color(t.muted)
-      : marks.length ? dotsTile(t, project, marks) : spaceTile(t, project, 20));
+      : marks.length ? dotsTile(t, project, marks) : projectIcon(t, project, 20));
 }
 
 // `open` gets how far down the window the press was, since a click does not say.

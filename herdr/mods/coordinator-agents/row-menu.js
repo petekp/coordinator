@@ -1,6 +1,7 @@
 // A row's right-click menu in the projects list: rename, recolor, close, and "Make lead".
 
 import { hc, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { openIconMenu } from "./icon-menu.js";
 import { COUNT, LABEL, indexOf, palette } from "./colors.js";
 import { FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, SWATCH_HEIGHT, closeMenu, heading, item, menuFrame, menuIcon, rule, swatches } from "./menu-parts.js";
 import { canLead } from "./projects.js";
@@ -23,7 +24,7 @@ export function openRowMenu({ project, node, depth }) {
   const colors = isLead ? PALETTE.length : terminal ? COUNT : 0;
   openOverlay({
     mod: "coordinator-agents", kind: "popup", at: "pointer", width: WIDTH,
-    height: FRAME_HEIGHT + (hasExtraItem ? 3 : 2) * ITEM_HEIGHT + (colors ? colorsHeight(colors) : 0)
+    height: FRAME_HEIGHT + (2 + (hasExtraItem ? 1 : 0) + (isLead ? 1 : 0)) * ITEM_HEIGHT + (colors ? colorsHeight(colors) : 0)
       + (hasLeadItems ? HEADING_HEIGHT + 2 * ITEM_HEIGHT + RULE_HEIGHT : 0),
     props: { view: "projects", menu: {
       kind: "row", isLead, space: project.id, name: project.name, isNamed: project.named, tab: node.tab, pane: node.pane,
@@ -81,6 +82,7 @@ export class RowMenu {
     return [
       this.command(t, "rename", "square-pen", "Rename project", "space.rename", { id: space }),
       ...(isNamed ? [] : [this.command(t, "keep-name", "check", `Keep the name ${name}`, "space.rename", { id: space, name })]),
+      this.action(t, "icon", "square", "Icon…", () => openIconMenu({ space, name })),
       heading(t, "Color"),
       swatches(t, PALETTE.map((key) => t[key].slice(0, 7)), PALETTE.indexOf(colors[space]), (i) => setShared("space.colors", { ...shared("space.colors"), [space]: PALETTE[i] })),
       rule(t),

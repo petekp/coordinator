@@ -1,0 +1,144 @@
+// A project's own icon: a picture that takes the place of its letter tile.
+// `project-icons/icons.json` in the app's folder says which Space has which picture, so a script
+// can set one too. The projects list reads it, and shares it with the mod's other copies.
+// make_icon.py draws a new picture from a description. The list runs it, because a menu's own work
+// stops when the menu closes.
+
+import { appHome, checking, exec, notify, openOverlay, pickFiles, readTextFile, setShared, shared, watchFolder, writeTextFile } from "herdr";
+
+const FOLDER = "project-icons";
+// By Space: `{ picture, subject, logo }`, the file's name in the folder and what it was drawn from.
+const ICONS = "space.icons";
+// By Space: a drawing or a removal that the list has yet to finish.
+const REQUESTS = "space.icon-requests";
+// The icon menu to open again once a logo is picked for it.
+const PICKING = "space.icon-picking";
+const DRAW_MS = 600000;
+const SAVE_TRIES = 5;
+const SAVE_WAIT_MS = 300;
+const WATCH_WAIT_MS = 30000;
+
+const folder = () => `${appHome()}/${FOLDER}`;
+const file = () => `${folder()}/icons.json`;
+
+export const iconOf = (spaceId) => (shared(ICONS) ?? {})[spaceId] ?? null;
+export const iconPath = (spaceId) => {
+  const picture = iconOf(spaceId)?.picture;
+  return picture ? `${FOLDER}/${picture}` : null;
+};
+export const isDrawing = (spaceId) => (shared(REQUESTS) ?? {})[spaceId]?.kind === "draw";
+
+const request = (spaceId, wanted) => setShared(REQUESTS, { ...shared(REQUESTS), [spaceId]: wanted });
+// The picture is named here, so a drawing that starts again after a restart makes the same file.
+export const askToDraw = (spaceId, { subject, logo }) => request(spaceId, { kind: "draw", subject, logo, picture: `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png` });
+export const askToRemove = (spaceId) => request(spaceId, { kind: "remove" });
+export const askForLogo = (menu) => setShared(PICKING, menu);
+
+const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Drops a request that is done, and keeps one made since.
+function settle(spaceId, done) {
+  const { [spaceId]: latest, ...rest } = shared(REQUESTS) ?? {};
+  setShared(REQUESTS, isSame(latest, done) ? rest : { ...rest, [spaceId]: latest });
+}
+
+const picturesInFolder = async () => new Set((await exec("ls", [folder()])).stdout.split("\n"));
+
+function parse(text) {
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`${file()} is not valid JSON.`);
+  }
+}
+
+// An entry whose picture is missing is left out, so its project shows its letter.
+async function load() {
+  const [saved, pictures] = await Promise.all([readTextFile(file()).then(parse), picturesInFolder()]);
+  const icons = Object.fromEntries(Object.entries(saved).filter(([, icon]) => pictures.has(icon?.picture)));
+  if (!isSame(icons, shared(ICONS) ?? {})) setShared(ICONS, icons);
+}
+
+const log = (e) => console.log(`project icons: ${e.message ?? e}`);
+
+async function pickLogo(menu) {
+  const [logo] = (await pickFiles({ prompt: "Use this logo" })) ?? [];
+  const again = { ...menu.props.menu, ...(logo ? { logo } : {}) };
+  openOverlay({ ...menu, props: { ...menu.props, menu: again } });
+}
+
+// The list's part. Setting shared state redraws the list, so nothing here needs to.
+export class IconJobs {
+  constructor(cx) {
+    this.busy = new Set();
+    this.sleep = async () => {};
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      this.sleep = (ms) => cx.sleep(ms);
+      for (;;) {
+        try {
+          await exec("mkdir", ["-p", folder()]);
+          const change = watchFolder(folder());
+          await load().catch(log);
+          await change;
+        } catch (e) {
+          log(e);
+          await cx.sleep(WATCH_WAIT_MS);
+        }
+      }
+    });
+  }
+
+  run() {
+    if (checking()) return;
+    const menu = shared(PICKING);
+    if (menu) {
+      setShared(PICKING, null);
+      this.report(pickLogo(menu));
+    }
+    for (const [spaceId, wanted] of Object.entries(shared(REQUESTS) ?? {})) {
+      if (!this.busy.has(spaceId)) this.answer(spaceId, wanted);
+    }
+  }
+
+  async report(work) {
+    try {
+      await work;
+    } catch (e) {
+      notify({ title: "The icon didn't change", body: String(e.message ?? e), level: "error" });
+    }
+  }
+
+  async answer(spaceId, wanted) {
+    this.busy.add(spaceId);
+    await this.report(wanted.kind === "draw" ? this.draw(spaceId, wanted) : this.save(({ [spaceId]: _removed, ...rest }) => rest));
+    this.busy.delete(spaceId);
+    settle(spaceId, wanted);
+  }
+
+  async draw(spaceId, { subject, logo, picture }) {
+    parse(await readTextFile(file()));
+    const isDrawn = (await picturesInFolder()).has(picture);
+    if (!isDrawn) {
+      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
+      const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
+      if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
+    }
+    await this.save((icons) => ({ ...icons, [spaceId]: { picture, subject, ...(logo ? { logo } : {}) } }));
+  }
+
+  // Reads the file again before each try, since a script or another window can write it meanwhile.
+  async save(change) {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        const before = await readTextFile(file());
+        await writeTextFile(file(), `${JSON.stringify(change(parse(before)), null, 2)}\n`, before);
+        await load();
+        return;
+      } catch (e) {
+        if (tries === SAVE_TRIES) throw e;
+        await this.sleep(SAVE_WAIT_MS);
+      }
+    }
+  }
+}
