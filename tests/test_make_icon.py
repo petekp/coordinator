@@ -1,8 +1,10 @@
 import importlib.util
 import os
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,6 +50,54 @@ class CutOutTest(unittest.TestCase):
             path = os.path.join(folder, "a.png")
             make_icon.write_png(path, [[(*CORAL, 255), (*MINT, 0)]])
             self.assertEqual(make_icon.read_png(path), (2, 1, [[CORAL, MINT]]))
+
+
+def filtered_png(rows):
+    """A PNG whose lines use each of the five line filters in turn."""
+    lines, above = b"", bytes(len(rows[0]) * 3)
+    for y, row in enumerate(rows):
+        line = bytes(value for pixel in row for value in pixel)
+        packed = bytearray()
+        for i, value in enumerate(line):
+            left, up, corner = (line[i - 3], above[i], above[i - 3]) if i >= 3 else (0, above[i], 0)
+            estimate = left + up - corner
+            nearest = min((left, up, corner), key=lambda near: abs(estimate - near))
+            packed.append((value - (0, left, up, (left + up) // 2, nearest)[y % 5]) % 256)
+        lines += bytes([y % 5]) + packed
+        above = line
+    chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    header = struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(lines)) + chunk(b"IEND", b"")
+
+
+class ReadPngTest(unittest.TestCase):
+    def test_every_line_filter_is_undone(self):
+        rows = [[((x * 37 + y * 91) % 256, (x * y * 13) % 256, (200 - x * 29 + y * 7) % 256) for x in range(9)] for y in range(10)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a.png")
+            with open(path, "wb") as f:
+                f.write(filtered_png(rows))
+            self.assertEqual(make_icon.read_png(path), (9, 10, rows))
+
+
+class AskAgyTest(unittest.TestCase):
+    def test_agy_is_stopped_once_its_picture_is_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            image = os.path.join(folder, "a.png")
+            make_icon.write_png(image, [[(*CORAL, 255)]])
+            agy = os.path.join(folder, "agy")
+            with open(agy, "w") as f:
+                f.write(f'#!/bin/sh\necho $$ > "{folder}/pid"\nexec sleep 60\n')
+            os.chmod(agy, 0o755)
+            pid_file = os.path.join(folder, "pid")
+
+            def saved(_name):
+                return image if os.path.exists(pid_file) and os.path.getsize(pid_file) else None
+            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}), \
+                    mock.patch.object(make_icon, "saved_image", side_effect=saved):
+                self.assertEqual(make_icon.ask_agy("a kite", folder, None), (image, ""))
+            with open(pid_file) as f, self.assertRaises(ProcessLookupError):
+                os.kill(int(f.read()), 0)
 
 
 class DrawTest(unittest.TestCase):

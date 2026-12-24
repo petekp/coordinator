@@ -4,7 +4,7 @@ import { InputState } from "gpui-base";
 import { div } from "gpui-kit";
 import { openOverlay } from "herdr";
 import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, rule } from "./menu-parts.js";
-import { ask, iconOf } from "./project-icons.js";
+import { askForLogo, askToDraw, askToRemove, iconOf } from "./project-icons.js";
 
 const WIDTH = 280;
 const NOTE_HEIGHT = 24;
@@ -30,19 +30,22 @@ export class IconMenu {
     cx.timer.after(600, () => this.subject.focus());
   }
 
-  send(request) {
-    ask(this.menu.space, request);
+  draw() {
+    const subject = this.subject.value().trim();
+    if (!subject) return;
+    askToDraw(this.menu.space, { subject, logo: this.menu.logo });
     closeMenu();
   }
 
-  draw() {
-    const subject = this.subject.value().trim();
-    if (subject) this.send({ kind: "draw", subject, logo: this.menu.logo });
+  remove() {
+    askToRemove(this.menu.space);
+    closeMenu();
   }
 
   // The list opens the file picker and then this menu again, with what was typed.
   pickLogo() {
-    this.send({ kind: "logo", menu: popup({ ...this.menu, subject: this.subject.value() }) });
+    askForLogo(popup({ ...this.menu, subject: this.subject.value() }));
+    closeMenu();
   }
 
   render(t) {
@@ -53,7 +56,7 @@ export class IconMenu {
       item(t, { id: "icon-logo", icon: menuIcon(t, "file-text"), label: logo ? `Follows ${fileName(logo)}` : "Follow a logo…", isChosen: Boolean(logo), click: () => this.pickLogo() }),
       item(t, { id: "icon-draw", icon: menuIcon(t, "check"), label: hasIcon ? "Draw it again" : "Draw it", click: () => this.draw() }),
       div().px(8).pt(3).h(NOTE_HEIGHT).text_size(11).text_color(t.dim).truncate().child("Sent to Google through agy. About 40 seconds."),
-      ...(hasIcon ? [rule(t), item(t, { id: "icon-remove", icon: menuIcon(t, "x"), label: "Remove icon", click: () => this.send({ kind: "remove" }) })] : []),
+      ...(hasIcon ? [rule(t), item(t, { id: "icon-remove", icon: menuIcon(t, "x"), label: "Remove icon", click: () => this.remove() })] : []),
     ]);
   }
 }

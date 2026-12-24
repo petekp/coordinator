@@ -7,16 +7,20 @@
 import { appHome, checking, exec, notify, openOverlay, pickFiles, readTextFile, setShared, shared, watchFolder, writeTextFile } from "herdr";
 
 const FOLDER = "project-icons";
+// By Space: `{ picture, subject, logo }`, the file's name in the folder and what it was drawn from.
 const ICONS = "space.icons";
-// What a menu asks the list for, by Space.
+// By Space: a drawing or a removal that the list has yet to finish.
 const REQUESTS = "space.icon-requests";
+// The icon menu to open again once a logo is picked for it.
+const PICKING = "space.icon-picking";
 const DRAW_MS = 600000;
 const SAVE_TRIES = 5;
+const SAVE_WAIT_MS = 300;
+const WATCH_WAIT_MS = 30000;
 
 const folder = () => `${appHome()}/${FOLDER}`;
 const file = () => `${folder()}/icons.json`;
 
-// `{ picture, subject, logo }`: the file's name in the folder, and what it was drawn from.
 export const iconOf = (spaceId) => (shared(ICONS) ?? {})[spaceId] ?? null;
 export const iconPath = (spaceId) => {
   const picture = iconOf(spaceId)?.picture;
@@ -24,91 +28,117 @@ export const iconPath = (spaceId) => {
 };
 export const isDrawing = (spaceId) => (shared(REQUESTS) ?? {})[spaceId]?.kind === "draw";
 
-export const ask = (spaceId, request) => setShared(REQUESTS, { ...shared(REQUESTS), [spaceId]: request });
-
-// Drops a request that is done, and keeps one made since.
-function settle(spaceId, request) {
-  const { [spaceId]: latest, ...rest } = shared(REQUESTS) ?? {};
-  setShared(REQUESTS, isSame(latest, request) ? rest : { ...rest, [spaceId]: latest });
-}
+const request = (spaceId, wanted) => setShared(REQUESTS, { ...shared(REQUESTS), [spaceId]: wanted });
+// The picture is named here, so a drawing that starts again after a restart makes the same file.
+export const askToDraw = (spaceId, { subject, logo }) => request(spaceId, { kind: "draw", subject, logo, picture: `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png` });
+export const askToRemove = (spaceId) => request(spaceId, { kind: "remove" });
+export const askForLogo = (menu) => setShared(PICKING, menu);
 
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const isPicture = (name) => typeof name === "string" && /^[\w.-]+\.png$/i.test(name);
 
-export function parseIcons(text) {
-  const saved = text ? JSON.parse(text) : {};
-  return Object.fromEntries(Object.entries(saved).filter(([, icon]) => isPicture(icon?.picture)));
+// Drops a request that is done, and keeps one made since.
+function settle(spaceId, done) {
+  const { [spaceId]: latest, ...rest } = shared(REQUESTS) ?? {};
+  setShared(REQUESTS, isSame(latest, done) ? rest : { ...rest, [spaceId]: latest });
 }
 
-async function load() {
-  const icons = parseIcons(await readTextFile(file()));
-  if (!isSame(icons, shared(ICONS) ?? {})) setShared(ICONS, icons);
-}
+const picturesInFolder = async () => new Set((await exec("ls", [folder()])).stdout.split("\n"));
 
-// Reads the file again before each try, since a script or another window can write it meanwhile.
-async function save(change) {
-  for (let tries = 1; ; tries += 1) {
-    const before = await readTextFile(file());
-    const icons = change(parseIcons(before));
-    try {
-      await writeTextFile(file(), `${JSON.stringify(icons, null, 2)}\n`, before);
-      setShared(ICONS, icons);
-      return;
-    } catch (e) {
-      if (tries === SAVE_TRIES) throw e;
-    }
+function parse(text) {
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`${file()} is not valid JSON.`);
   }
 }
 
-async function draw(spaceId, { subject, logo }) {
-  const picture = `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png`;
-  const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, subject, `${folder()}/${picture}`, ...(logo ? ["--like", logo] : [])];
-  const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
-  if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
-  await save((icons) => ({ ...icons, [spaceId]: { picture, subject, ...(logo ? { logo } : {}) } }));
+// An entry whose picture is missing is left out, so its project shows its letter.
+async function load() {
+  const [saved, pictures] = await Promise.all([readTextFile(file()).then(parse), picturesInFolder()]);
+  const icons = Object.fromEntries(Object.entries(saved).filter(([, icon]) => pictures.has(icon?.picture)));
+  if (!isSame(icons, shared(ICONS) ?? {})) setShared(ICONS, icons);
 }
 
-const remove = (spaceId) => save(({ [spaceId]: _removed, ...rest }) => rest);
+const log = (e) => console.log(`project icons: ${e.message ?? e}`);
 
-async function pickLogo({ menu }) {
+async function pickLogo(menu) {
   const [logo] = (await pickFiles({ prompt: "Use this logo" })) ?? [];
-  openOverlay({ ...menu, props: { ...menu.props, menu: { ...menu.props.menu, ...(logo ? { logo } : {}) } } });
+  const again = { ...menu.props.menu, ...(logo ? { logo } : {}) };
+  openOverlay({ ...menu, props: { ...menu.props, menu: again } });
 }
 
-const ANSWERS = { draw, remove, logo: (_spaceId, request) => pickLogo(request) };
-
-// The list's part. Setting shared state redraws the list, so neither method needs to.
+// The list's part. Setting shared state redraws the list, so nothing here needs to.
 export class IconJobs {
   constructor(cx) {
     this.busy = new Set();
-    // A drawing that an app restart cut short starts again. A file picker does not come back.
-    this.leftOver = Object.entries(shared(REQUESTS) ?? {}).filter(([, request]) => request.kind !== "draw");
+    this.sleep = async () => {};
     if (checking()) return;
-    cx.spawn(async () => {
-      await exec("mkdir", ["-p", folder()]);
+    cx.spawn(async (cx) => {
+      this.sleep = (ms) => cx.sleep(ms);
       for (;;) {
-        try { await load(); } catch (e) { console.log(`project icons: ${e.message ?? e}`); }
-        await watchFolder(folder());
+        try {
+          await exec("mkdir", ["-p", folder()]);
+          const change = watchFolder(folder());
+          await load().catch(log);
+          await change;
+        } catch (e) {
+          log(e);
+          await cx.sleep(WATCH_WAIT_MS);
+        }
       }
     });
   }
 
   run() {
     if (checking()) return;
-    for (const [spaceId, request] of this.leftOver.splice(0)) settle(spaceId, request);
-    for (const [spaceId, request] of Object.entries(shared(REQUESTS) ?? {})) {
-      if (!this.busy.has(spaceId)) this.answer(spaceId, request);
+    const menu = shared(PICKING);
+    if (menu) {
+      setShared(PICKING, null);
+      this.report(pickLogo(menu));
+    }
+    for (const [spaceId, wanted] of Object.entries(shared(REQUESTS) ?? {})) {
+      if (!this.busy.has(spaceId)) this.answer(spaceId, wanted);
     }
   }
 
-  async answer(spaceId, request) {
-    this.busy.add(spaceId);
+  async report(work) {
     try {
-      await ANSWERS[request.kind](spaceId, request);
+      await work;
     } catch (e) {
       notify({ title: "The icon didn't change", body: String(e.message ?? e), level: "error" });
     }
+  }
+
+  async answer(spaceId, wanted) {
+    this.busy.add(spaceId);
+    await this.report(wanted.kind === "draw" ? this.draw(spaceId, wanted) : this.save(({ [spaceId]: _removed, ...rest }) => rest));
     this.busy.delete(spaceId);
-    settle(spaceId, request);
+    settle(spaceId, wanted);
+  }
+
+  async draw(spaceId, { subject, logo, picture }) {
+    parse(await readTextFile(file()));
+    const isDrawn = (await picturesInFolder()).has(picture);
+    if (!isDrawn) {
+      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
+      const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
+      if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
+    }
+    await this.save((icons) => ({ ...icons, [spaceId]: { picture, subject, ...(logo ? { logo } : {}) } }));
+  }
+
+  // Reads the file again before each try, since a script or another window can write it meanwhile.
+  async save(change) {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        const before = await readTextFile(file());
+        await writeTextFile(file(), `${JSON.stringify(change(parse(before)), null, 2)}\n`, before);
+        await load();
+        return;
+      } catch (e) {
+        if (tries === SAVE_TRIES) throw e;
+        await this.sleep(SAVE_WAIT_MS);
+      }
+    }
   }
 }

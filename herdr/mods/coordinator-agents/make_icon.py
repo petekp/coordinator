@@ -11,7 +11,6 @@ Prints the saved path. On failure it prints one sentence to stderr and exits 1.
 import argparse
 import glob
 import os
-import re
 import shutil
 import signal
 import struct
@@ -29,9 +28,6 @@ SECONDS_PER_TRY = 120
 SAVED_IMAGES = "~/.gemini/antigravity-cli/brain/*/"
 STYLE = "in the glossy, softly lit 3D style of a phone emoji, rich color, smooth rounded volumes"
 
-# The background is cut out by its color, so it must be one the subject does not hold.
-GREENS = re.compile(r"\b(green|mint|lime|teal|emerald|olive)\b", re.I)
-
 
 class IconError(Exception):
     pass
@@ -42,7 +38,6 @@ class UnusableImage(IconError):
 
 
 def request(subject, name, logo):
-    background = "#FF00FF magenta" if GREENS.search(subject) else "#00FF00 green"
     reference = (
         f'Pass ImagePaths ["{logo}"]. In the prompt, say that the attached picture is the exact mark to follow: keep its '
         "shapes, their number, proportions, angles and arrangement, and change only the material and lighting. "
@@ -52,8 +47,10 @@ def request(subject, name, logo):
         'AspectRatio "1:1". No refinement, no second image. Run no shell commands. '
         f"{reference}"
         f"Prompt for it: One custom emoji of {subject}, {STYLE}. One bold, chunky, simple shape that still reads at "
-        f"20 pixels. Centered, filling 90% of the frame. Flat solid {background} background, none of that color in the subject, "
-        "no shadow on the background, no words, no border."
+        "20 pixels. Centered, filling 90% of the frame. Flat solid BACKGROUND, none of that color in the subject, "
+        "no shadow on the background, no words, no border. "
+        "In place of BACKGROUND write #00FF00 green background, or #FF00FF magenta background when the subject is usually "
+        "green or the description or an attached picture holds any green."
     )
 
 
@@ -66,6 +63,17 @@ def is_complete(path):
     with open(path, "rb") as f:
         data = f.read()
     return data.endswith(b"\xff\xd9") or data.endswith(b"IEND\xaeB`\x82")
+
+
+def stop(agy):
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        if agy.poll() is not None:
+            return
+        try:
+            os.killpg(agy.pid, sign)
+            agy.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 
 def ask_agy(subject, folder, logo):
@@ -89,9 +97,7 @@ def ask_agy(subject, folder, logo):
                 break
             time.sleep(0.5)
     finally:
-        if agy.poll() is None:
-            os.killpg(agy.pid, signal.SIGTERM)
-            agy.wait()
+        stop(agy)
     with open(log_path) as log:
         return None, log.read()
 
@@ -226,14 +232,18 @@ def main():
     parser = argparse.ArgumentParser(description="Draw a project's icon with Nano Banana through agy.")
     parser.add_argument("subject", help="what the icon shows")
     parser.add_argument("out", help="where to save the PNG")
-    parser.add_argument("--like", help="a PNG whose shapes the icon follows, such as the project's logo")
+    parser.add_argument("--like", help="a picture whose shapes the icon follows, such as the project's logo")
     args = parser.parse_args()
+    # Turns a request to stop into an exit that also stops agy.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
+        if not shutil.which("sips"):
+            raise IconError("Drawing an icon needs macOS.")
         with tempfile.TemporaryDirectory() as folder:
             logo = None
             if args.like:
                 logo = os.path.join(folder, "reference.png")
-                shutil.copyfile(args.like, logo)
+                sips("-s", "format", "png", "-Z", "1024", args.like, "--out", logo)
             draw(" ".join(args.subject.split()), args.out, folder, logo)
     except (IconError, OSError) as e:
         print(e, file=sys.stderr)
