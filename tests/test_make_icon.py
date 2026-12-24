@@ -107,6 +107,19 @@ class AskAgyTest(unittest.TestCase):
                 os.kill(int(f.read()), 0)
 
 
+class FindAgyTest(unittest.TestCase):
+    def test_agy_is_found_in_its_install_folder_when_the_path_lacks_it(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            with mock.patch.object(make_icon, "INSTALL_FOLDERS", (folder,)):
+                with self.assertRaisesRegex(make_icon.IconError, "not installed"):
+                    make_icon.find_agy()
+                agy = os.path.join(folder, "agy")
+                with open(agy, "w") as f:
+                    f.write("#!/bin/sh\n")
+                os.chmod(agy, 0o755)
+                self.assertEqual(make_icon.find_agy(), agy)
+
+
 class DrawTest(unittest.TestCase):
     def draw(self, answers):
         with mock.patch.object(make_icon, "ask_agy", side_effect=answers) as asked, \
