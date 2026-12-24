@@ -11,7 +11,7 @@ import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
 import { plusButton, projectRow } from "./project-row.js";
-import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleProject, waits } from "./project-rows.js";
+import { openTo, projectMark, rowsOf, shownRow, toggleCount, toggleEveryCount, toggleEveryProject, toggleProject, waits } from "./project-rows.js";
 import { buildProjects, findNode } from "./projects.js";
 import { RowDrag } from "./row-drag.js";
 import { RowMenu, openRowMenu } from "./row-menu.js";
@@ -66,6 +66,7 @@ class ProjectsList {
     this.pointed = null;
     this.pointedCount = null;
     this.isEmptyOpen = false;
+    this.keepInView = null;
     this.card = null;
     this.cardTurn = 0;
     startJobs(this, cx);
@@ -100,13 +101,16 @@ class ProjectsList {
     localStorage.setItem(FOLDS, JSON.stringify([...this.hand]));
   }
 
-  toggleProject(project, cx) {
-    this.setFolds(toggleProject(project, this.hand));
+  // `isEvery`, an Option-click, folds or opens every project. The clicked one stays in view.
+  toggleProject(project, isEvery, cx) {
+    this.setFolds(isEvery ? toggleEveryProject(this.shownProjects, project, this.hand) : toggleProject(project, this.hand));
+    if (isEvery) this.keepInView = project.lead.id;
     cx.notify();
   }
 
-  toggleCount(row, cx) {
-    this.setFolds(toggleCount(row.project, row.node, this.hand));
+  toggleCount({ project, node }, isEvery, cx) {
+    this.setFolds(isEvery ? toggleEveryCount(this.shownProjects, project, node, this.hand) : toggleCount(project, node, this.hand));
+    if (isEvery) this.keepInView = node.id;
     cx.notify();
   }
 
@@ -172,8 +176,10 @@ class ProjectsList {
     const onScreen = this.onScreen(projects) ?? empty.find((s) => s.id === focused()?.space)?.id ?? null;
     const moved = this.followScreen(projects, onScreen, isRail);
     if (moved && empty.some((s) => s.id === onScreen)) this.isEmptyOpen = true;
-    const { items, shownAt } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen, empty);
+    const { items, shownAt, keptAt = -1 } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen, empty);
     if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
+    if (keptAt >= 0) this.scroll.scroll_to_item(keptAt);
+    this.keepInView = null;
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
       .child(this.header(t, isRail))
       .child(div().relative().flex_1().min_h(0)
@@ -209,17 +215,21 @@ class ProjectsList {
       .child(div().id("widen").text_size(13).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(toggleSidebar).child("»"));
   }
 
-  // The rows, with a gap after each project that shows more than one, and where the one on screen is.
+  // The rows, with a gap after each project that shows more than one, and where the one on screen
+  // and the one to keep in view are.
   listItems(t, projects, onScreen, empty) {
     const items = [];
     let shownAt = -1;
+    let keptAt = -1;
     let isAfterOpenProject = false;
     for (const project of projects) {
       if (isAfterOpenProject) items.push(div().h(8).flex_none());
       const rows = rowsOf(project, this.hand);
       const on = shownRow(rows, onScreen);
+      const kept = shownRow(rows, this.keepInView);
       for (const row of rows) {
         if (row === on) shownAt = items.length;
+        if (row === kept) keptAt = items.length;
         const card = row.hidden.some(waits) ? waitingCard(row) : null;
         items.push(projectRow(t, this, row, { isOn: row === on, card, canDrag: true })
           .when(Boolean(card), (el) => el.child(besideRow(t, this, row))));
@@ -233,7 +243,7 @@ class ProjectsList {
     }
     const machines = this.machines.rows(t);
     if (machines.length) items.push(div().h(8).flex_none(), ...machines);
-    return { items, shownAt };
+    return { items, shownAt, keptAt };
   }
 
   // The narrow sidebar: each project's letter and one mark for everything in it.
