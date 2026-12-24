@@ -3,6 +3,7 @@
 // `agent.next` follows, and answering the keys bound to this mod.
 
 import { agents, focused, nextCommand, setAgentOrder, setShared, shared, spaces, terminals } from "herdr";
+import { IconJobs } from "./project-icons.js";
 import { isOnAwayMachine } from "./project-machines.js";
 import { projectBeside, rowAt, sessionOrder } from "./project-rows.js";
 import { toggleSidebar } from "./sidebar.js";
@@ -32,6 +33,7 @@ export function startJobs(list, cx) {
   const { view } = list;
   view.pendingColors = new Map();
   view.sentTabRequestSteps = new Map();
+  list.icons = new IconJobs(cx);
   cx.timer.every(RETRY_MS / 3, (cx) => {
     if (tabRequestRetryDue(view.sentTabRequestSteps, Date.now())) cx.notify();
   });
@@ -43,6 +45,7 @@ export function startJobs(list, cx) {
 }
 
 export function runJobs(list, projects) {
+  list.icons.run();
   list.view.applyTabRequests(terminals());
   list.view.ensureColors(agents());
   colorSpaces();

@@ -2,9 +2,10 @@
 // color for the space, a subtle top-to-bottom gradient, and a letter dark or
 // light enough to read on it.
 
-import { div, svg, Background, PathBuilder } from "gpui-kit";
+import { div, image, svg, Background, PathBuilder } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { shared } from "herdr";
+import { iconPath, isDrawing } from "./project-icons.js";
 
 export const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
@@ -35,6 +36,13 @@ function rounded(r) {
     .line_to(s, "100%").arc_to(s, s, 0, false, true, 0, e)
     .line_to(0, s).arc_to(s, s, 0, false, true, s, 0)
     .close().build();
+}
+
+// A project's own icon, or its letter tile. Either one fades slowly while a new icon is drawn.
+export function projectIcon(t, project, size) {
+  const picture = iconPath(project.id);
+  const mark = picture ? image(picture).size(size).flex_none() : spaceTile(t, project, size);
+  return isDrawing(project.id) ? div().size(size).flex_none().loop("opacity", { from: 0.35, to: 1, period: 1700 }).child(mark) : mark;
 }
 
 // `icon`: an svg path drawn in place of the letter, in the letter's color.

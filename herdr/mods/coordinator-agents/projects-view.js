@@ -7,6 +7,7 @@ import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { agents, focused, panes, props, run, spaces, terminals, theme } from "herdr";
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
 import { emptyLine, emptyRow } from "./empty-spaces.js";
+import { IconMenu } from "./icon-menu.js";
 import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
@@ -18,14 +19,14 @@ import { RowMenu, openRowMenu } from "./row-menu.js";
 import { narrow, toggleSidebar } from "./sidebar.js";
 import { ProjectMenu, SessionMenu, openProjectMenu } from "./start-menus.js";
 import { programsOn } from "./start-programs.js";
-import { spaceTile } from "./tile.js";
+import { projectIcon } from "./tile.js";
 
 const FOLDS = "projects.folds";
 const CARD_CLOSE_MS = 300;
 const LIST_PADDING = 8;
 const FADE_HEIGHT = 28;
 
-const MENUS = { session: SessionMenu, project: ProjectMenu, row: RowMenu };
+const MENUS = { icon: IconMenu, session: SessionMenu, project: ProjectMenu, row: RowMenu };
 
 // The sidebar's list, or one of its popup menus when the props name one.
 export function initProjects(view, cx) {
@@ -257,7 +258,7 @@ class ProjectsList {
       .on_click((_e, cx) => this.open(project, project.lead, cx))
       .on_mouse_down("right", () => openRowMenu({ project, node: project.lead, depth: 0 }))
       .child(div().w(13).flex_none())
-      .child(spaceTile(t, project, 20))
+      .child(projectIcon(t, project, 20))
       .child(markElement(t, projectMark(project)))
       .child(besideTile(t, this, project, onScreen)));
     return { items: [...items, ...this.machines.railRows(t)], shownAt: projects.findIndex(holdsScreen) };
