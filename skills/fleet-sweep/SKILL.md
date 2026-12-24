@@ -67,7 +67,8 @@ an `Ask:` in Open.
 
 ## Act on each verdict
 
-**SAFE worktree:** `sweep.py remove <worktree>`. It checks again for
+**SAFE worktree:** `sweep.py remove <worktree>`, with each `--base` the
+report had. It checks again for
 uncommitted files, commits on no remote or base, a live session and running
 processes, and refuses on any of them. It also refuses a locked worktree, a
 base branch, and a branch whose work is not merged or closed; `--park` allows

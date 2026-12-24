@@ -52,7 +52,20 @@ class TestRemoveRefusesWhatReportKeeps(unittest.TestCase):
 
     def test_a_base_branch_stays(self):
         self.sb.write_stub("gh", "echo '[]'\n")
-        self.assert_kept(self.add_worktree("release", "-b", "next", "main"), "base branch")
+        path = self.add_worktree("release", "-b", "next", "main")
+        self.assert_kept(path, "base branch")
+        self.git("tag", "next")
+        self.assert_kept(path, "base branch")
+
+    def test_work_merged_into_another_base_goes_with_that_base(self):
+        self.sb.write_stub("gh", "echo '[]'\n")
+        path = self.add_worktree("feature", "-b", "feature", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "work", cwd=path)
+        self.git("branch", "release", "feature")
+        report = self.sweep("report", str(self.repo), "--no-sizes", "--base", "release").stdout
+        self.assertRegex(report, r"SAFE +worktree \S+/feature ")
+        self.assertEqual(self.sweep("remove", str(path), "--base", "release").returncode, 0)
+        self.assertFalse(path.exists())
 
     def test_work_with_an_open_pr_stays_until_parked(self):
         path = self.add_worktree("feature", "-b", "feature", "main")

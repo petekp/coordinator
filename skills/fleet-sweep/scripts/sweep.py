@@ -273,9 +273,11 @@ def remove(args):
     repo = os.path.dirname(repo.strip())
     if os.path.realpath(path) == os.path.realpath(repo):
         return refuse(f"{path} is the main checkout")
-    branch = (git(path, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+    known = next(((b, lock) for listed_path, b, lock in worktrees(repo) if os.path.realpath(listed_path) == path), None)
+    if known is None:
+        return refuse(f"{path} is not the top folder of a worktree")
+    branch, lock = known
     bases = default_bases(repo, args.base)
-    lock = next((lock for listed_path, _, lock in worktrees(repo) if os.path.realpath(listed_path) == path), None)
     stays = why_it_stays(branch, bases, lock)
     if stays:
         return refuse(f"{path} stays ({stays})")
@@ -297,7 +299,8 @@ def remove(args):
         return refuse("commits on no remote or base branch; pass --park to keep the branch")
     pr_state, pr_label = pr_summary(branch_prs(repo, branch, prs))
     if branch and not args.park and not branch_finished(repo, branch, bases, pr_state)[0]:
-        return refuse(f"the work on {branch} is not merged or closed ({pr_label or 'no PR found'}); pass --park to keep the branch")
+        return refuse(f"the work on {branch} is not merged or closed ({pr_label or 'no PR found'}); "
+                      "pass the report's --base if it had one, or --park to keep the branch")
     unknown_cwd = [s["name"] for s in sessions if not s.get("cwd")]
     if unknown_cwd:
         return refuse(f"live agent working directory unknown ({', '.join(unknown_cwd)}), so removing this worktree is not safe")
