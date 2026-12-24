@@ -30,7 +30,10 @@ its task finishes, so no finished delegate waits for a later sweep.
 Pass the domain's main checkouts, any base branches beyond the remote's
 default, and the checkouts that must stay, such as a long-lived release
 worktree. The notes file's Boundary section holds this line; add it when
-missing. The report takes about half a minute and changes nothing but the fast-forward below. Each row
+missing. `--keep` counts only for that report. Lock a checkout that no session
+may ever remove, such as one that apps load, with
+`git worktree lock --reason "<why>" <path>`: the report shows it as KEEP, and
+`sweep.py remove` and git both refuse it. The report takes about half a minute and changes nothing but the fast-forward below. Each row
 starts with a verdict:
 
 | Verdict | Meaning | Do |
@@ -38,7 +41,7 @@ starts with a verdict:
 | SAFE | Finished, and nothing would be lost | Remove it this turn, without asking |
 | CLOSE | Finished, but a session still runs there | Close it when it is your delegate, then remove |
 | ASK | Removing it would lose work, or a process the report can't place still runs there | One batched ask to the user |
-| KEEP | In use: open PR, live work, base branch or keep list | Nothing |
+| KEEP | In use: open PR, live work, base branch, locked or keep list | Nothing |
 | MAIN | A main checkout the report fast-forwarded, or could not and says why | Tell the user about a checkout it could not move |
 
 After the rows, the report prints one `improvements:` line when the
@@ -64,9 +67,12 @@ an `Ask:` in Open.
 
 ## Act on each verdict
 
-**SAFE worktree:** `sweep.py remove <worktree>`. It checks again for
+**SAFE worktree:** `sweep.py remove <worktree>`, with each `--base` the
+report had. It checks again for
 uncommitted files, commits on no remote or base, a live session and running
-processes, and refuses on any of them. Then it moves the worktree's ignored
+processes, and refuses on any of them. It also refuses a locked worktree, a
+base branch, and a branch whose work is not merged or closed; `--park` allows
+only the last. Then it moves the worktree's ignored
 files to `<main checkout>/.scratch/parked/<worktree name>/`, at the same
 paths: `.scratch/`, `.env`, `evals/results/` and the like. It drops what
 `is_build_output` in parking.py calls build output, such as `node_modules/`,

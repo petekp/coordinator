@@ -22,8 +22,10 @@ them and removes nothing.
 
 remove re-checks one worktree, moves its ignored files other than build output
 to <main checkout>/.scratch/parked/<worktree name>, removes the worktree and
-deletes its branch, and refuses when anything would be lost. With --park it
-keeps the branch, or creates parked/<worktree name> for a detached worktree.
+deletes its branch. It refuses when anything would be lost, and when report
+would say KEEP. With --park it keeps the branch, or creates
+parked/<worktree name> for a detached worktree, so unfinished work may go.
+A worktree locked with `git worktree lock` always stays.
 Each parked folder holds a .parked-at file with the time it was parked, for a
 clean-up job that deletes old ones; nothing here deletes them. prune-branches
 lists local branches whose work is on a base branch or whose PR merged, or
@@ -43,37 +45,18 @@ from improvements import improvements_line  # noqa: E402
 from diskuse import scratch_rows, simulator_rows, size_mb  # noqa: E402
 from mainsync import fast_forward_row  # noqa: E402
 from parking import park_ignored, split_build_output, unpark  # noqa: E402
-from prs import branch_prs, is_ancestor, merged_heads, pr_summary, pull_requests, run  # noqa: E402
+from prs import branch_prs, merged_heads, pr_summary, pull_requests, run  # noqa: E402
 from live_sessions import live_agent_over, live_sessions, process_parents  # noqa: E402
 from worktree_match import is_deleted_coordinator_worktree  # noqa: E402
+from worktree_state import (  # noqa: E402
+    PROTECTED_BRANCHES, branch_finished, branch_landed, default_bases, dirty_files, git, unsaved_commits, why_it_stays, worktrees,
+)
 
 APP_WORKTREE_ROOTS = (
     os.path.expanduser("~/.codex/worktrees/"),
     "/.claude/worktrees/",
 )
-PROTECTED_BRANCHES = {"main", "master", "next", "develop"}
 SELF_EXITING = {"caffeinate"}
-
-
-def git(repo, *args):
-    return run("git", "-C", repo, *args)
-
-
-def default_bases(repo, extra):
-    head = git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    local_default = next((b for b in ("main", "master") if git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{b}")), None)
-    bases = [head.strip()] if head else [local_default] if local_default else []
-    return bases + [b for b in extra if git(repo, "rev-parse", "--verify", "-q", b)]
-
-
-def worktrees(repo):
-    out = git(repo, "worktree", "list", "--porcelain") or ""
-    for block in out.strip().split("\n\n"):
-        fields = dict(
-            line.split(" ", 1) if " " in line else (line, "")
-            for line in block.splitlines()
-        )
-        yield fields.get("worktree", ""), fields.get("branch", "").removeprefix("refs/heads/")
 
 
 HC_NOT_FOUND = 3
@@ -110,36 +93,11 @@ def processes_inside(procs, folder):
     })
 
 
-def unsaved_commits(worktree, bases, landed=()):
-    out = git(worktree, "log", "--oneline", "HEAD", "--not", "--remotes", *bases, *landed)
-    return None if out is None else len(out.splitlines())
-
-
-def dirty_files(worktree):
-    out = git(worktree, "status", "--porcelain")
-    return None if out is None else out.splitlines()
-
-
-def never_committed(repo, branch):
-    """Such a branch is an ancestor of its base, like a merged one. A missing
-    reflog leaves it unknown, and it then counts as committed."""
-    log = git(repo, "reflog", "show", "--format=%gs", f"refs/heads/{branch}")
-    if not log:
-        return False
-    return not any(entry.startswith(("commit", "cherry-pick", "revert")) for entry in log.splitlines())
-
-
-def branch_landed(repo, branch, bases, pr_state):
-    if pr_state == "MERGED":
-        return True
-    return any(is_ancestor(repo, branch, base) for base in bases)
-
-
 def worktree_rows(repo, bases, prs, sessions, procs, sizes, keep):
     main_checkout = os.path.realpath(repo)
     listed = list(worktrees(repo))
     candidates = [
-        (path, branch) for path, branch in listed
+        (path, branch, lock) for path, branch, lock in listed
         if os.path.realpath(path) != main_checkout
         and not any(r in path for r in APP_WORKTREE_ROOTS)
     ]
@@ -148,12 +106,12 @@ def worktree_rows(repo, bases, prs, sessions, procs, sizes, keep):
             lambda wt: worktree_row(repo, *wt, bases, prs, sessions, procs, sizes, keep),
             candidates,
         )
-    landed = list(landed_branches(repo, bases, prs, {b for _, b in listed}))
+    landed = list(landed_branches(repo, bases, prs, {b for _, b, _ in listed}))
     if landed:
         yield "SAFE", f"{len(landed)} landed branches in {repo} · list them: sweep.py prune-branches {repo} --list"
 
 
-def worktree_row(repo, path, branch, bases, prs, sessions, procs, sizes, keep):
+def worktree_row(repo, path, branch, lock, bases, prs, sessions, procs, sizes, keep):
     pr_state, pr_label = pr_summary(branch_prs(repo, branch, prs))
     dirty = dirty_files(path)
     unsaved = unsaved_commits(path, bases, merged_heads(path, branch, prs))
@@ -161,12 +119,11 @@ def worktree_row(repo, path, branch, bases, prs, sessions, procs, sizes, keep):
     real = os.path.realpath(path)
     here = [s for s in sessions if inside(s["cwd"], real)]
     pids = processes_inside(procs, real)
-    on_base = branch in PROTECTED_BRANCHES or any(b.split("/")[-1] == branch for b in bases)
-    not_started = bool(branch) and not pr_state and never_committed(repo, branch)
-    landed = bool(branch) and not not_started and branch_landed(repo, branch, bases, pr_state)
-    finished = not on_base and (landed or pr_state == "CLOSED")
+    stays = why_it_stays(branch, bases, lock)
+    finished, landed = branch_finished(repo, branch, bases, pr_state) if branch else (False, False)
+    kept = bool(stays) or any(inside(real, k) for k in keep)
 
-    if on_base or any(inside(real, k) for k in keep):
+    if kept:
         verdict = "KEEP"
     elif not branch or git_failed:
         verdict = "KEEP" if here else "ASK"
@@ -185,8 +142,8 @@ def worktree_row(repo, path, branch, bases, prs, sessions, procs, sizes, keep):
     else:
         verdict = "KEEP"
 
-    notes = [pr_label or ("detached" if not branch else "base branch" if on_base else "no PR")]
-    if finished and not on_base and not any(inside(real, k) for k in keep) and not here and not pids and any(not s.get("cwd") for s in sessions):
+    notes = [n for n in (stays, pr_label) if n] or ["no PR" if branch else "detached"]
+    if finished and not kept and not here and not pids and any(not s.get("cwd") for s in sessions):
         notes.append("a live agent's working directory is unknown")
     if landed and not pr_state:
         notes.append("merged into base")
@@ -218,7 +175,7 @@ def landed_branches(repo, bases, prs, checked_out):
 
 
 def checked_out_branches(repo):
-    return {branch for _, branch in worktrees(repo)}
+    return {branch for _, branch, _ in worktrees(repo)}
 
 
 def orphan_process_rows(procs, repos, sessions, parents, known_paths=()):
@@ -316,8 +273,14 @@ def remove(args):
     repo = os.path.dirname(repo.strip())
     if os.path.realpath(path) == os.path.realpath(repo):
         return refuse(f"{path} is the main checkout")
-    branch = (git(path, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+    known = next(((b, lock) for listed_path, b, lock in worktrees(repo) if os.path.realpath(listed_path) == path), None)
+    if known is None:
+        return refuse(f"{path} is not the top folder of a worktree")
+    branch, lock = known
     bases = default_bases(repo, args.base)
+    stays = why_it_stays(branch, bases, lock)
+    if stays:
+        return refuse(f"{path} stays ({stays})")
     prs = (pull_requests(repo) or {}) if (branch and not args.park) else {}
 
     dirty = dirty_files(path)
@@ -342,6 +305,10 @@ def remove(args):
     pids = processes_inside(procs, path)
     if pids:
         return refuse("processes still run here: " + "; ".join(pids))
+    pr_state, pr_label = pr_summary(branch_prs(repo, branch, prs))
+    if branch and not args.park and not branch_finished(repo, branch, bases, pr_state)[0]:
+        return refuse(f"the work on {branch} is not merged or closed ({pr_label or 'no PR found'}); "
+                      "pass the report's --base if it had one, or --park to keep the branch")
     ignored = ignored_paths(path)
     if ignored is None:
         return refuse("git ls-files failed, so the ignored files to keep are unknown")
@@ -380,9 +347,8 @@ def remove(args):
         print(f"created branch {created_branch} {sha} for the parked detached worktree")
     elif args.park:
         print(f"kept branch {branch} for the parked task")
-    elif branch and branch not in PROTECTED_BRANCHES:
+    elif branch:
         sha = (git(repo, "rev-parse", "--short", branch) or "").strip()
-        pr_state, _ = pr_summary(branch_prs(repo, branch, prs))
         flag = "-D" if pr_state == "MERGED" else "-d"
         if subprocess.run(["git", "-C", repo, "branch", flag, branch]).returncode == 0:
             print(f"deleted branch {branch} {sha}")
