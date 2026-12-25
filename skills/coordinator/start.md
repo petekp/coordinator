@@ -19,6 +19,8 @@ cap check in [fleet.md](fleet.md) and sets the labels it describes.
    repo or a notes folder inside one, passes `--in-main-checkout`. A linked
    worktree and a folder outside Git need neither.
 2. Brief: write it from brief.md into the worktree's `.scratch/BRIEF.md`.
+   Without points, or the line that says why there are none,
+   `delegate_start.py` refuses it before the cap check and prints what to add.
 3. Start it:
    `<scripts>/delegate_start.py <name> --task "<task>" --cwd <worktree> --brief <brief path> --model <sonnet|opus|fable> [--effort <low|medium|high|xhigh|max|ultracode>]`.
    For a Codex delegate pass `--agent codex` instead of the Claude Code

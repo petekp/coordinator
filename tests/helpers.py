@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COORD_SCRIPTS = ROOT / "skills" / "coordinator" / "scripts"
 SWEEP_SCRIPTS = ROOT / "skills" / "fleet-sweep" / "scripts"
+POINTS = "## Points\n\n- Save the form. It shows \"Saved\".\n\n"
 
 
 def add_script_paths() -> None:

@@ -30,9 +30,11 @@ for the group (`meta` if you give none).
   project's own documents, and the notes link them. The notes are what
   survive a restart.
 - Delegates are the sessions it starts, one per task. Each gets a Git
-  worktree, a brief that says what done looks like and where to stop, and a
-  tab in the Herdr app listed under the coordinator. A delegate writes a
-  `REPORT.md` when it stops.
+  worktree, a brief that says how you will know the result is good and where
+  to stop, and a tab in the Herdr app listed under the coordinator. A
+  delegate writes a `REPORT.md` when it stops. The coordinator lists those
+  points for you when the task starts, and tries the result against them
+  before you see it.
 - The watcher, `fleet_watch.py`, runs in the background and wakes the
   coordinator when a delegate finishes, asks something or gets stuck. It
   also wakes it when a pull request is merged, fails its checks or gets a

@@ -9,13 +9,21 @@ Start a delegate in its own Herdr app tab, listed under its coordinator.
 Run it from the coordinator's terminal, after the worktree and the brief
 exist. It runs the cap check, then starts Claude Code, or Codex with
 --agent codex, in a new herdr-core terminal whose first message is
-"Read <brief> and do what it says." When
-the brief lacks any of the report headings "## Questions for the user",
+"Read <brief> and do what it says."
+
+A new delegate's brief needs a "## Points" heading that holds one to three
+list entries, or the line "Not visible to the user: <reason>". Without them
+the script refuses before the cap check, changes nothing and prints what to
+add. brief.md says how to write a point.
+
+When the brief lacks any of the report headings "## Questions for the user",
 "## Issues filed" and "## Findings", it first adds to the brief file. A brief
 with its own "Report" heading gets only brief.md's list of the missing
 headings and its lead sentence, at the end of that section. Any other brief
 gets brief.md's Report section appended, with your terminal's address in it and without
-the entries for headings the brief already has. A code block or HTML comment
+the entries for headings the brief already has. A brief with points whose
+Report section does not ask about them also gets the request to say whether
+each is met, not met or not tried. A code block or HTML comment
 the brief leaves open is closed before anything is added after it. For a
 Claude Code delegate it also adds, once, a line on the shell commands Claude
 Code's permission check stops at, before the brief's Report heading or at its
@@ -80,10 +88,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments  # noqa: E402
+import brief_points  # noqa: E402
 import config  # noqa: E402
 import fleet  # noqa: E402
 import live_without_status  # noqa: E402
-from brief_additions import add_report_section, add_shell_commands_line  # noqa: E402
+from brief_additions import add_points_request, add_report_section, add_shell_commands_line  # noqa: E402
 from fleet import CheckError  # noqa: E402
 from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
 
@@ -202,6 +211,10 @@ def main() -> int:
                 f"{cwd} is inside a repo's main checkout. A delegate works in a linked worktree of its own: create "
                 f"one with `git -C {cwd} worktree add <parent>/worktrees/<repo>/<name> -b <branch> <base>` and pass "
                 "it as --cwd. A domain that works in this shared checkout on purpose passes --in-main-checkout")
+        problem = brief_points.points_problem(Path(brief).read_text(encoding="utf-8")) if brief else None
+        if problem:
+            raise CheckError(f"{brief} {problem}. Nothing was started and the brief was not changed.\n"
+                             f"{brief_points.TEXT_TO_ADD}")
         if keep_scratch_out_of_git(cwd):
             print(f"Git did not ignore .scratch/ in {cwd}, so it was added to the repo's info/exclude")
         if fleet.find_agent(herd.agents, args.name):
@@ -223,6 +236,8 @@ def main() -> int:
 
         if brief and add_report_section(brief, coordinator["address"]):
             print(f"The brief lacked report headings, so they were added from brief.md's Report section to {brief}")
+        if brief and add_points_request(brief):
+            print(f"Added the request to report on each point to {brief}")
         if brief and not starts_codex and add_shell_commands_line(brief):
             print(f"Added the line about shell commands and Claude Code's permission check to {brief}")
 

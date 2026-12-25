@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths, make_terminal
+from tests.helpers import COORD_SCRIPTS, POINTS, Sandbox, add_script_paths, make_terminal
 
 add_script_paths()
 import brief_additions  # noqa: E402
@@ -102,7 +102,7 @@ class TestDelegateCap(unittest.TestCase):
         work = self.sb.root / "wt"
         work.mkdir()
         brief = self.sb.root / "BRIEF.md"
-        brief.write_text("# Brief\n\n## Questions for the user\n\n### Findings from review\n\n~~~~text\n## Findings")
+        brief.write_text(f"# Brief\n\n{POINTS}## Questions for the user\n\n### Findings from review\n\n~~~~text\n## Findings")
         run_log = self.sb.root / "hc_run.log"
         settings = json.loads(self.sb.config_path.read_text())
         settings["delegate_env"] = {"NODE_OPTIONS": "--max-old-space-size=4096"}

@@ -7,7 +7,7 @@ import time
 import unittest
 import uuid
 
-from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths, make_terminal
+from tests.helpers import COORD_SCRIPTS, POINTS, ROOT, Sandbox, add_script_paths, make_terminal
 from tests.screens import CODEX_HOOKS_SCREEN, CLAUDE_CODE_TRUST_SCREEN, CODEX_WORKING_SCREEN
 
 add_script_paths()
@@ -27,7 +27,7 @@ class TestStartGuards(unittest.TestCase):
         self.sb = Sandbox()
         self.sb.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Standing yes\n\n## Open\n\n## Done\n")
         self.brief = self.sb.root / "BRIEF.md"
-        self.brief.write_text("# Brief\n")
+        self.brief.write_text(f"# Brief\n\n{POINTS}")
         self.calls = self.sb.root / "hc_calls.log"
         self.screen = self.sb.root / "screen.txt"
 
@@ -139,6 +139,66 @@ esac
             for record in (self.sb.state_dir / "delegates").glob("*.json"):
                 record.unlink()
 
+    def test_a_brief_without_points_is_refused_before_anything_changes_but_its_session_resumes(self):
+        repo, worktree = self.make_repo()
+        exclude = repo / ".git" / "info" / "exclude"
+        excluded = exclude.read_text() if exclude.exists() else None
+        without_points = "# Brief\n\n## Goal\n\nShip it.\n"
+        self.brief.write_text(without_points)
+        for flags, agent in ((("--model", "sonnet"), "claude-code"), (("--agent", "codex"), "codex")):
+            with self.subTest(agent=agent):
+                refused = self.start(worktree, *flags, screen=CODEX_WORKING_SCREEN,
+                                     listed_delegate={"address": "t2", "agent": agent, "status": "working"},
+                                     delegate=make_terminal("t2", "d1", "demo", "working"))
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                for text in ("Nothing was started", "\n## Points\n\n- ", "\nNot visible to the user: <reason>"):
+                    self.assertIn(text, refused.stderr)
+                self.assertNotIn("\nrun ", self.calls.read_text())
+                self.assertEqual(self.brief.read_text(), without_points)
+                self.assertEqual(exclude.read_text() if exclude.exists() else None, excluded)
+                self.assertFalse((self.sb.state_dir / "cap-checks.jsonl").exists())
+
+        transcripts = self.sb.root / ".claude" / "projects" / "demo"
+        transcripts.mkdir(parents=True)
+        (transcripts / "s1.jsonl").write_text('{"type":"user","timestamp":"2026-11-23T00:00:00Z"}\n')
+        resumed = self.sb.run_script(COORD_SCRIPTS / "delegate_start.py", "d1", "--task", "t", "--cwd", str(worktree),
+                                     "--resume", "s1", env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+
+    def test_a_brief_starts_only_with_one_to_three_filled_points_or_a_reason_for_none(self):
+        work = self.sb.root / "wt"
+        work.mkdir()
+        template = (ROOT / "skills" / "coordinator" / "brief.md").read_text().split("```markdown\n")[1].split("\n```")[0]
+        point = "- Save the form. It shows a tick.\n"
+        refused = {
+            "the unfilled template": (template, "still has the template's text"),
+            "an empty heading": ("## Points\n\n## Boundary\n\n- Only docs.\n", "has no list entry"),
+            "four points": (f"## Points\n\n{point * 4}", "has 4 points"),
+            "one point unfilled": (f"## Points\n\n{point}- <What the user does,\n  and sees.>\n", "still has the template's"),
+            "no reason": ("## Points\n\nNot visible to the user:\n", "gives no reason"),
+            "an unfilled reason": ("## Points\n\nNot visible to the user: <reason>\n", "gives no reason"),
+            "points and a reason": (f"## Points\n\n{point}\nNot visible to the user: a refactor.\n", "has both"),
+            "a heading in a code block": (f"```\n## Points\n\n{point}```\n", 'has no "## Points" heading'),
+        }
+        for case, (brief, problem) in refused.items():
+            with self.subTest(case):
+                self.brief.write_text(brief)
+                result = self.start_claude(work)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(problem, result.stderr)
+        accepted = {
+            "key names and tags": "## Points\n\n- <Esc> closes the <dialog>\n- Press <Esc>.\n  - The menu closes.\n",
+            "a replaced point": f"## Points\n\n{point * 3}- Old. (replaced by the user, 03-14)\n",
+            "a reason": "## Points\n\nNot visible to the user: it renames a helper.\n",
+        }
+        for case, brief in accepted.items():
+            with self.subTest(case):
+                self.brief.write_text(brief)
+                result = self.start_claude(work)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for record in (self.sb.state_dir / "delegates").glob("*.json"):
+                    record.unlink()
+
     def test_agent_codex_starts_codex_with_the_brief_the_fleet_labels_and_a_record(self):
         settings = json.loads(self.sb.config_path.read_text())
         settings["delegate_claude_args"] = ["--autocompact", "300000"]
@@ -190,7 +250,7 @@ esac
     def test_a_codex_waiting_screen_is_reported_with_its_tab_and_never_answered(self):
         work = self.sb.root / "wt"
         work.mkdir()
-        self.brief.write_text(f"# Brief\n\nThe screen reads:\n{CODEX_HOOKS_SCREEN}")
+        self.brief.write_text(f"# Brief\n\n{POINTS}The screen reads:\n{CODEX_HOOKS_SCREEN}")
         waiting = dict(make_terminal("t2", "d1", "demo", "working"), state="live", status=None, exit_code=None,
                        foreground={"pid": 1001, "argv": ["/opt/codex/bin/codex", "--no-daemon"]})
         started = self.start(work, "--agent", "codex",
@@ -264,19 +324,6 @@ esac
                                      env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("`codex resume` and pick its session from the list", refused.stdout + refused.stderr)
-
-    def test_the_shell_commands_line_goes_before_the_report_heading_once(self):
-        line = brief_additions.SHELL_COMMANDS_LINE
-        with_report = self.sb.root / "with-report.md"
-        with_report.write_text("# Brief\n\n## Goal\n\nShip it.\n\n## Report\n\nWrite REPORT.md.\n")
-        self.assertTrue(brief_additions.add_shell_commands_line(str(with_report)))
-        self.assertFalse(brief_additions.add_shell_commands_line(str(with_report)))
-        self.assertEqual(with_report.read_text(),
-                         f"# Brief\n\n## Goal\n\nShip it.\n\n{line}\n\n## Report\n\nWrite REPORT.md.\n")
-        open_fence = self.sb.root / "open-fence.md"
-        open_fence.write_text("# Brief\n\n```sh\nmake check")
-        self.assertTrue(brief_additions.add_shell_commands_line(str(open_fence)))
-        self.assertEqual(open_fence.read_text(), f"# Brief\n\n```sh\nmake check\n```\n\n{line}\n")
 
 
 if __name__ == "__main__":

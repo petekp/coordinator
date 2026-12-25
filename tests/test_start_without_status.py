@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from tests.helpers import COORD_SCRIPTS, Sandbox
+from tests.helpers import COORD_SCRIPTS, POINTS, Sandbox
 from tests.test_cap_and_start import make_terminal
 
 
@@ -20,7 +20,7 @@ class TestStartWithoutStatus(unittest.TestCase):
         work = self.sb.root / "wt"
         work.mkdir()
         brief = self.sb.root / "BRIEF.md"
-        brief.write_text("# Brief\n")
+        brief.write_text(f"# Brief\n\n{POINTS}")
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         silent = dict(make_terminal("t2", "d1", "demo", "working"), status=None, state="live", exit_code=None)
         hc_script = f"""
