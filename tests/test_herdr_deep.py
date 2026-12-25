@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 import unittest
@@ -189,9 +190,17 @@ class TestHcEventStream(unittest.TestCase):
 
     def test_stream_degrades_cleanly_when_events_unsupported(self):
         self.sb.write_stub("hc", "exit 2\n")
+        start_process = subprocess.Popen
+
+        def start_and_wait_for_exit(*args, **kwargs):
+            process = start_process(*args, **kwargs)
+            process.wait(timeout=30)
+            return process
+
         stream = watch_events.HcEventStream(domain="demo", backoff_base=5.0)
         try:
-            with mock.patch.dict(os.environ, self.sb.env()):
+            with mock.patch.dict(os.environ, self.sb.env()), \
+                 mock.patch.object(watch_events.subprocess, "Popen", side_effect=start_and_wait_for_exit):
                 self.assertFalse(stream.ensure_connected())
                 self.assertFalse(stream.connected)
                 self.assertFalse(stream.wait(0.02))
