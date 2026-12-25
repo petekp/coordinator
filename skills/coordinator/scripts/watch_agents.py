@@ -13,6 +13,7 @@ from watch_domain import named
 UNKNOWN_SECONDS = 300
 STARTING_SECONDS = 900
 IDLE_BEFORE_WORK_SECONDS = 120
+GONE_CONFIRM_SECONDS = 5
 SETTLED = {"idle", "done", "blocked", "error"}
 REPORT_HEADINGS = (("questions for the user", "question", "questions"), ("issues filed", "issue", "issues"),
                    ("findings", "finding", "findings"))
@@ -264,6 +265,38 @@ def agent_snapshot(names, agents, seen, clock, ended=(), saved_inbox=None, inbox
             "still_running": still_running,
         }
     return snap
+
+
+class MissingDelegates:
+    """Delegates a reading lacks and no line has called gone yet. One stays here, with its saved state kept,
+    until a reading GONE_CONFIRM_SECONDS after the first one that lacks it lacks it too."""
+
+    def __init__(self):
+        self.since = {}
+
+    def read_after(self, changed_at):
+        """The time a reading must be newer than, so that the second one does not repeat the first."""
+        return max([changed_at, *self.since.values()])
+
+    def hold(self, seen, now_agents, clock):
+        """Take out of now_agents each delegate not yet confirmed gone. Returns when each one this reading
+        confirms was first missed."""
+        for name in set(self.since) - set(now_agents):
+            del self.since[name]
+        confirmed = []
+        for name, now in list(now_agents.items()):
+            lost = bool(seen.get(name, {}).get("present")) and not now["present"] and not now["ended"]
+            if not lost:
+                self.since.pop(name, None)
+            elif name in self.since and clock.awake_seconds_since(self.since[name]) >= GONE_CONFIRM_SECONDS:
+                confirmed.append(self.since.pop(name))
+            else:
+                self.since.setdefault(name, clock.read())
+                del now_agents[name]
+        return confirmed
+
+    def due_times(self, now, clock):
+        return [now + max(0.0, GONE_CONFIRM_SECONDS - clock.awake_seconds_since(since)) for since in self.since.values()]
 
 
 def only_compacted(was, now):

@@ -34,7 +34,7 @@ from waiting_label import declare_waiting  # noqa: E402
 from watch_cache import (StateSaver, failures_carried_over, github_blind_line, merge_failures,  # noqa: E402
                          load_json as load, pr_poll_delay, prune_state)
 from watch_default_branch import default_branch_lines  # noqa: E402
-from watch_agents import agent_events, agent_snapshot, ended_delegates, was_ended  # noqa: E402
+from watch_agents import MissingDelegates, agent_events, agent_snapshot, ended_delegates, was_ended  # noqa: E402
 import watch_help  # noqa: E402
 from watch_issues import domain_watch_sources, open_since, opened_lines  # noqa: E402
 from watch_domain import (adopt_earlier_pr, copy_to_same_pr, copy_to_same_terminal, domain_member_names,  # noqa: E402
@@ -207,6 +207,7 @@ def main():
     clock = MacClock(saved.get("clock"))
     owner_missing_since = None
     name_missing_since = {name: None for name in args.agent if not agents_seen.get(name, {}).get("present")}
+    missing = MissingDelegates()
     changed_at = started_at
     state_saver = StateSaver(args.state)
     gh_failures = 0
@@ -242,7 +243,7 @@ def main():
             if parent_shell_gone():
                 return end("parent gone")
 
-            agents = live_agents(changed_at) if fleet_shown else None
+            agents = live_agents(missing.read_after(changed_at)) if fleet_shown else None
             members = None
             if args.domain and (agents is not None or not fleet_shown):
                 members, backlog_failure = domain_member_names(agents or [], args.domain)
@@ -287,6 +288,9 @@ def main():
                                                         agents_seen, listed)
                     domain_agents -= given_terminals(args.agent, agents)
                 now_agents = agent_snapshot(watched_names(), agents, agents_seen, clock, ended, inbox_enabled=inbox_enabled)
+                confirmed_gone_since = missing.hold(agents_seen, now_agents, clock)
+                if confirmed_gone_since:
+                    first_urgent_at = min([first_urgent_at or time.time(), *confirmed_gone_since])
                 events += agent_events(agents_seen, now_agents)
                 agents_seen = merged(agents_seen, now_agents)
                 copy_to_same_terminal(agents_seen, now_agents, agents)
@@ -390,6 +394,7 @@ def main():
                 for since in name_missing_since.values():
                     if since is not None:
                         deadlines.append(now + max(0.0, NAME_UNKNOWN_SECONDS - (mono_now - since)))
+                deadlines += missing.due_times(now, clock)
             if wake_at is not None:
                 deadlines.append(wake_at)
             sleep_for = max(0.05, min(deadlines) - now)
