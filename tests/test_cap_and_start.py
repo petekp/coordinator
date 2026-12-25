@@ -210,7 +210,7 @@ esac
         self.assertIn("d1 is working", refused.stdout)
         kept = run_end(delegate)
         self.assertEqual(kept.returncode, 1, kept.stdout + kept.stderr)
-        self.assertIn("1 shell still running: npm run dev", kept.stdout)
+        self.assertIn("background task: npm run dev", kept.stdout)
         ended = run_end(delegate, "--end-jobs")
         self.assertEqual(ended.returncode, 0, ended.stdout + ended.stderr)
         self.assertIn("leftover tasks stopped with it", ended.stdout)

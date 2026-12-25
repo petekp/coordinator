@@ -249,9 +249,11 @@ started to outlive it, and nobody then gets the notice that such a job ended.
 So the command also refuses while a job of the delegate runs, and lists each
 one: a live terminal it started here or on another machine, one that such a
 terminal started, or a background task left over from its turn. Wait for the
-job, or ask the delegate about it. Pass `--end-jobs` only when you have judged
-each listed job a leftover, such as a dev server. The command names any job
-that was started to outlive the delegate and still runs. Jobs on a machine
+job, or ask the delegate about it. A leftover watch or server in a
+settled delegate needs `--end-jobs` too, also when `hc ls` shows the delegate as
+`done` and says nothing of the task. Pass `--end-jobs` only when you have judged
+each listed job a leftover. The command names any job that was started to
+outlive the delegate and still runs. Jobs on a machine
 that `hc machine ls` does not show as `connected` cannot be seen, so the
 command refuses and names the machine. Connect it, or pass `--allow-unseen`
 when the delegate had no work there. Neither flag stands in for the other, and

@@ -162,8 +162,8 @@ def refuse_what_changed(blocks: Blocks, agent: dict, name: str) -> None:
     refuse_mid_turn(current, name)
     known = {job.address for job in blocks.jobs}
     found = [str(job) for job in end_check.jobs_of(agent["address"], seen.terminals) if job.address not in known]
-    tasks = current.get("still_running") or ""
-    found += [tasks] if tasks and tasks != blocks.leftover_tasks else []
+    found += [end_check.task_line(title) for task, title in current["running_tasks"].items()
+              if task not in blocks.leftover_tasks]
     found += [f"jobs on {machine} cannot be seen ({why})" for machine, why in seen.unseen.items()
               if machine not in blocks.unseen]
     if found:
@@ -241,7 +241,8 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, allowed: 
     assignments.remove_assignment(record["session"], expected_address=agent["address"])
     kept = started_to_outlive(blocks.jobs)
     ended_jobs = [str(job) for job in blocks.jobs if job not in kept]
-    stopped = f" Its leftover tasks stopped with it ({blocks.leftover_tasks})." if blocks.leftover_tasks else ""
+    stopped = (f" Its leftover tasks stopped with it ({'; '.join(blocks.leftover_tasks.values())})."
+               if blocks.leftover_tasks else "")
     stopped += f" {counted(len(ended_jobs), 'job')} ended with it: {'; '.join(ended_jobs)}." if ended_jobs else ""
     stopped += (f" Still running, since it was started to outlive its parent: {'; '.join(map(str, kept))}. End one with "
                 "`hc kill <address>`." if kept else "")

@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 
-from background_tasks import only_waiting, still_running
+from background_tasks import only_waiting, running_tasks, still_running
 from claude_transcripts import last_response
 from fleet_sessions import session_of, session_of_process
 from terminal_fields import label_count, session_in_arguments, status_since
@@ -30,6 +30,7 @@ def as_agent(terminal: dict) -> dict:
         status=status.get("state"),
         status_since=status_since(terminal),
         still_running=still_running(terminal),
+        running_tasks=running_tasks(terminal),
         only_waiting=only_waiting(terminal),
         turn=terminal.get("turn"),
         cwd=foreground.get("cwd") or terminal.get("cwd") or "",

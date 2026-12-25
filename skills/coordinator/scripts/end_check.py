@@ -49,7 +49,7 @@ class Blocks(NamedTuple):
     unknown. Every field after quiet_long_enough is empty when it blocks nothing."""
     quiet_since: dt.datetime | None
     quiet_long_enough: bool
-    leftover_tasks: str
+    leftover_tasks: dict[str, str]
     jobs: list[Job]
     unseen: dict[str, str]
     unrelayed_summary: str
@@ -61,7 +61,11 @@ class Blocks(NamedTuple):
 
     @property
     def running(self) -> list[str]:
-        return [str(job) for job in self.jobs] + ([self.leftover_tasks] if self.leftover_tasks else [])
+        return [str(job) for job in self.jobs] + [task_line(title) for title in self.leftover_tasks.values()]
+
+
+def task_line(title: str) -> str:
+    return f"background task: {title}"
 
 
 def counted(count: int, noun: str) -> str:
@@ -153,7 +157,7 @@ def blocks_on(herd: fleet.Fleet, domain: str, agent: dict, name: str, seen: Look
     return Blocks(
         quiet_since=since,
         quiet_long_enough=since is not None and now - since >= dt.timedelta(hours=settings["idle_hours"]),
-        leftover_tasks=agent.get("still_running") or "",
+        leftover_tasks=agent.get("running_tasks") or {},
         jobs=jobs_of(agent["address"], seen.terminals),
         unseen=seen.unseen,
         unrelayed_summary=summary,

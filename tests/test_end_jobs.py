@@ -11,10 +11,12 @@ HC = """
 cd "{root}/hc" || exit 9
 case "$1" in
   machine)
-    calls=$(($(cat machine_calls 2>/dev/null || echo 0) + 1))
-    echo $calls > machine_calls
-    if [ -f machines.$calls.json ]; then cat machines.$calls.json; else cat machines.json; fi ;;
-  ls) cat ls.json ;;
+    listings=$(cat listings 2>/dev/null || echo 0)
+    if [ -f machines.$listings.json ]; then cat machines.$listings.json; else cat machines.json; fi ;;
+  ls)
+    listings=$(($(cat listings 2>/dev/null || echo 0) + 1))
+    echo $listings > listings
+    if [ -f ls.$listings.json ]; then cat ls.$listings.json; else cat ls.json; fi ;;
   get) cat "$(echo "$2" | tr / _).json" 2>/dev/null || exit 3 ;;
   read) if [ -d during_read ]; then cp during_read/* .; fi; echo shown ;;
   kill|rm) echo "$1 $2" >> ended.log ;;
@@ -67,9 +69,20 @@ class TestEndWithRunningJobs(unittest.TestCase):
             separators=(",", ":")) + "\n")
 
     def delegate_end(self, *args: str):
-        (self.hc / "machine_calls").unlink(missing_ok=True)
+        (self.hc / "listings").unlink(missing_ok=True)
         return self.sb.run_script(COORD_SCRIPTS / "delegate_end.py", *args,
                                   env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
+
+    def rule_lines(self) -> str:
+        (self.hc / "listings").unlink(missing_ok=True)
+        res = self.sb.run_python("import watch_rules; print('\\n'.join(watch_rules.rule_lines('demo')))",
+                                 env_extra={"HOME": str(self.sb.root)})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def with_task(self, title: str, state: str = "working") -> dict:
+        return dict(self.delegate, status={"state": "done", "msg": "The report is written"},
+                    records={"b1": {"app": "claude-code", "state": state, "title": title}})
 
     def assert_refused(self, *args: str) -> str:
         res = self.delegate_end("d1", *args)
@@ -114,12 +127,12 @@ class TestEndWithRunningJobs(unittest.TestCase):
         self.assert_ended("--now")
 
     def test_a_machine_not_connected_on_either_side_of_the_listing_has_its_own_flag(self):
-        self.machines("machines.1.json", m2="connecting")
-        self.assertIn("jobs on m2 cannot be seen (connecting)", self.assert_refused("--now", "--end-jobs"))
-        (self.hc / "machines.1.json").unlink()
-        self.machines("machines.2.json", m2="needs_login")
-        self.assertIn("jobs on m2 cannot be seen (needs_login)", self.assert_refused("--now", "--end-jobs"))
-        (self.hc / "machines.2.json").unlink()
+        for listings_so_far, state in ((1, "connecting"), (2, "needs_login")):
+            with self.subTest(state):
+                self.machines(f"machines.{listings_so_far}.json", m2=state)
+                self.assertIn(f"jobs on m2 cannot be seen ({state}); connect it, or pass --allow-unseen",
+                              self.assert_refused("--now", "--end-jobs"))
+                (self.hc / f"machines.{listings_so_far}.json").unlink()
         self.machines("machines.json", m2="disconnected")
         self.runs(CHILD)
         with_a_job = self.assert_refused("--now", "--allow-unseen")
@@ -140,9 +153,7 @@ class TestEndWithRunningJobs(unittest.TestCase):
             "jobs on m2 cannot be seen": ("machines.json", {"machines": [{"name": "m2", "state": "disconnected"}]}),
             "d1 is working": ("t2.json", dict(self.delegate, status={"state": "working"})),
             "stopped on a dialog": ("t2.json", dict(self.delegate, status={"state": "blocked"})),
-            "1 shell still running: watch": ("t2.json", dict(
-                self.delegate, status={"state": "working", "msg": "1 shell still running"},
-                records={"b1": {"state": "working", "title": "watch"}})),
+            "background task: late watch": ("t2.json", self.with_task("late watch")),
             "no longer runs d1's session": ("t2.json", dict(
                 self.delegate, labels=dict(self.delegate["labels"], **{"inbox.session": "sess-other"}))),
         }
@@ -157,6 +168,20 @@ class TestEndWithRunningJobs(unittest.TestCase):
         self.runs(CHILD)
         self.save("t2.json", self.delegate)
         self.assert_ended(*every_flag)
+
+    def test_a_background_task_of_a_delegate_that_settled_as_done_blocks_the_ending(self):
+        self.responded(hours_ago=30)
+        self.save("t2.json", self.with_task("watch the build"))
+        for flags in ((), ("--now", "--relayed", "--allow-unseen")):
+            refused = self.assert_refused(*flags)
+            self.assertIn("background task: watch the build", refused)
+            self.assertIn("--end-jobs", refused)
+        self.assertRegex(self.delegate_end("--list-idle").stdout, r"delegate_end\.py d1 .*watch the build")
+        self.assertIn("watch the build", self.assert_ended("--end-jobs"))
+
+    def test_a_finished_background_task_does_not_count(self):
+        self.save("t2.json", self.with_task("watch the build", state="done"))
+        self.assert_ended("--now")
 
     def test_every_block_is_reported_at_once_with_its_flag(self):
         self.responded(hours_ago=1)
@@ -180,23 +205,29 @@ class TestEndWithRunningJobs(unittest.TestCase):
 
     def test_the_quiet_list_names_a_running_job_and_the_rule_line_counts_only_what_can_end_now(self):
         self.responded(hours_ago=30)
-
-        def rule_lines() -> str:
-            res = self.sb.run_python("import watch_rules; print('\\n'.join(watch_rules.rule_lines('demo')))",
-                                     env_extra={"HOME": str(self.sb.root)})
-            self.assertEqual(res.returncode, 0, res.stderr)
-            return res.stdout
-
-        self.assertIn("1 of your delegates quiet", rule_lines())
+        self.assertIn("1 of your delegates quiet", self.rule_lines())
         self.runs(CHILD)
         idle = self.delegate_end("--list-idle")
         self.assertEqual(idle.returncode, 0, idle.stdout + idle.stderr)
         self.assertRegex(idle.stdout, r"delegate_end\.py d1 .*t5 build \(make\)")
-        self.assertNotIn("quiet", rule_lines())
+        self.assertNotIn("quiet", self.rule_lines())
         self.runs()
+        unrelayed = dict(self.delegate, labels=dict(self.delegate["labels"], **{"inbox.findings": "1"}))
+        for blocked in (self.with_task("watch"), unrelayed):
+            self.save("t2.json", blocked)
+            self.assertNotIn("quiet", self.rule_lines())
+        self.save("t2.json", self.delegate)
         self.machines("machines.json", m2="disconnected")
         self.assertIn("jobs on m2 cannot be seen", self.delegate_end("--list-idle").stdout)
-        self.assertNotIn("quiet", rule_lines())
+        self.assertNotIn("quiet", self.rule_lines())
+
+    def test_a_failed_check_of_quiet_delegates_keeps_the_rules_from_the_notes(self):
+        self.responded(hours_ago=30)
+        self.sb.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Standing yes\n\n## Open\n\n## Done\n" + "- old\n" * 4000)
+        (self.hc / "ls.2.json").write_text("not json")
+        lines = self.rule_lines()
+        self.assertIn("rule · in your notes, Done is", lines)
+        self.assertNotIn("quiet", lines)
 
 
 if __name__ == "__main__":

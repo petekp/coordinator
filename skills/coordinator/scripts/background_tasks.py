@@ -2,6 +2,8 @@
 What a Claude Code session still runs after its turn ended, as herdr-core
 shows it.
 """
+from __future__ import annotations
+
 import re
 
 from waiting_label import WAITING_LABEL_PREFIX
@@ -26,6 +28,15 @@ def still_running(terminal: dict) -> str:
     titles = [record["title"][:TASK_TITLE_CHARS] for record in (terminal.get("records") or {}).values()
               if record.get("state") == "working" and record.get("title")]
     return f"{message}: {'; '.join(titles)}" if titles else message
+
+
+def running_tasks(terminal: dict) -> dict[str, str]:
+    """Every task the session still runs, by task ID with its title, whatever its status says. Claude Code can
+    settle as done, with its own summary as the message, while a task runs. The task's record stays working."""
+    tasks = {task: " ".join((record.get("title") or task).split())[:TASK_TITLE_CHARS]
+             for task, record in (terminal.get("records") or {}).items() if record.get("state") == "working"}
+    without_records = still_running(terminal)
+    return tasks or ({without_records: without_records} if without_records else {})
 
 
 def only_waiting(terminal: dict) -> bool:
