@@ -117,9 +117,10 @@ removed delegate. `claude --resume <session id>` still opens its session.
 2. End it with the coordinator skill's
    `scripts/delegate_end.py <name> --now`, adding `--relayed` once its
    inbox items are in yours and its report's findings are relayed or
-   settled. That stops its process, closes its tab and
-   writes an ended record, so the fleet watcher prints no `gone` line for
-   it. A watcher armed with a list of delegates is stopped and armed again
+   settled. When it refuses because a job still runs or a machine cannot be
+   seen, follow fleet.md's "End a quiet delegate". Ending stops its process,
+   closes its tab and writes an ended record, so the fleet watcher prints no
+   `gone` line for it. A watcher armed with a list of delegates is stopped and armed again
    without this one.
 3. Its session stays resumable with `claude --resume <session id>`.
    `sweep.py prune-ended` removes its ended record once the worktree is

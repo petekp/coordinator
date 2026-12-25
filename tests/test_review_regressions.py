@@ -161,9 +161,10 @@ class TestEndAndResumeRegressions(unittest.TestCase):
              mock.patch.object(fleet, "quiet_since", return_value=old_ts), \
              mock.patch.object(fleet, "run", side_effect=fleet.CheckError("hc read timed out")), \
              mock.patch.object(fleet, "end_terminal", side_effect=lambda addr: stop_calls.append(addr)), \
-             mock.patch.object(delegate_end.inbox_state, "inbox_items", return_value=[]):
+             mock.patch.object(delegate_end.end_check, "look", return_value=delegate_end.end_check.Look([], {})), \
+             mock.patch.object(delegate_end.end_check.inbox_state, "inbox_items", return_value=[]):
             with self.assertRaises(fleet.CheckError):
-                delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), relayed=True, end_now=False)
+                delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), delegate_end.Allowed(relayed=True))
         self.assertEqual(stop_calls, [])
 
         with mock.patch.object(config, "CONFIG", config.load_config(self.sb.config_path)), \
@@ -171,10 +172,11 @@ class TestEndAndResumeRegressions(unittest.TestCase):
              mock.patch.object(assignments, "CONFIG", config.load_config(self.sb.config_path)), \
              mock.patch.object(fleet, "quiet_since", return_value=old_ts), \
              mock.patch.object(fleet, "run", return_value=long_raw), \
-             mock.patch.object(fleet, "terminal_or_none", return_value={"address": "t7", "labels": {"fleet.model": "sonnet"}}), \
+             mock.patch.object(fleet, "terminal_or_none", return_value={"address": "t7", "labels": {"fleet.model": "sonnet", "fleet.session": "new-sess-1111"}}), \
              mock.patch.object(fleet, "end_terminal"), \
-             mock.patch.object(delegate_end.inbox_state, "inbox_items", return_value=[]):
-            rc = delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), relayed=True, end_now=False)
+             mock.patch.object(delegate_end.end_check, "look", return_value=delegate_end.end_check.Look([], {})), \
+             mock.patch.object(delegate_end.end_check.inbox_state, "inbox_items", return_value=[]):
+            rc = delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), delegate_end.Allowed(relayed=True))
 
         self.assertEqual(rc, 0)
         archived = json.loads((ended_dir / "new-sess-1111.json").read_text())

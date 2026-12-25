@@ -5,8 +5,8 @@ import time
 
 import backlog
 import config
+import end_check
 import fleet
-from background_tasks import is_working
 
 LATER_REVIEW_EVERY_SECONDS = 7 * 24 * 3600
 
@@ -34,21 +34,20 @@ def rule_lines(domain, later_reviewed=None):
     reviewed_at = {} if later_reviewed is None else later_reviewed
     rules = notes.standing_rules() + later_review_lines(notes, domain, reviewed_at, time.time())
     lines = [f"rule · {rule}" for rule in rules]
-    now = fleet.dt.datetime.now(fleet.dt.timezone.utc)
-    eff = config.effective_config(domain)
-    keep_running = set(eff["keep_running"])
-    idle_hours = eff["idle_hours"]
-    idle_window = fleet.dt.timedelta(hours=idle_hours)
-    quiet = 0
-    for member in herd.members_of(domain) if domain not in keep_running else []:
-        agent = member["agent"]
-        if agent["status"] == "blocked" or is_working(agent):
-            continue
-        responded = fleet.quiet_since(agent, now)
-        if responded and now - responded >= idle_window:
-            quiet += 1
-    if quiet:
-        span = "a day" if idle_hours == 24 else "1 hour" if idle_hours == 1 else f"{idle_hours} hours"
-        lines.append(f"rule · {quiet} of your delegates quiet for over {span} · list them with "
-                     f"{fleet.SCRIPTS}/delegate_end.py --list-idle and end each one")
+    try:
+        lines += quiet_delegate_lines(herd, domain)
+    except Exception:
+        pass
     return lines
+
+
+def quiet_delegate_lines(herd, domain):
+    """One rule when delegates quiet for idle_hours could be ended now. One that a job, an unseen machine or an
+    unrelayed item blocks is not counted."""
+    now = fleet.dt.datetime.now(fleet.dt.timezone.utc)
+    ready = sum(blocks.may_end_now for _, _, blocks in end_check.quiet_delegates(herd, domain, now))
+    if not ready:
+        return []
+    span = end_check.idle_phrase(config.effective_config(domain)["idle_hours"])
+    return [f"rule · {ready} of your delegates quiet for over {span} · list them with "
+            f"{fleet.SCRIPTS}/delegate_end.py --list-idle and end each one"]

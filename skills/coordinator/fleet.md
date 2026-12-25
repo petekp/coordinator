@@ -187,8 +187,8 @@ the tab and do not send again.
   `· 1 shell still running: npm run dev`, means its turn ended with a
   background task still running, so `hc ls` shows it working and it never
   settles. It does not count toward the configured working-delegate cap.
-  `delegate_end.py --now <name>` ends it, which stops the task with the
-  session; ask it to stop the task with `delegate_cap.py --send` instead
+  `delegate_end.py --now --end-jobs <name>` ends it and stops the task with
+  the session; ask it to stop the task with `delegate_cap.py --send` instead
   when the user needs the delegate kept. For a
   blocked one, read its terminal: `hc read --lines 120 <name>`. The text
   shows whether it is a permission dialog or a question.
@@ -243,6 +243,22 @@ the user, leave a note for the owner of a finding outside your domain, or
 close the ones the notes already settle, then pass `--relayed`. Write
 "ended <date>" in its item. A domain in the config's `keep_running` list never has its
 delegates ended.
+
+Ending a delegate also ends the terminals it started, unless they were
+started to outlive it, and nobody then gets the notice that such a job ended.
+So the command also refuses while a job of the delegate runs, and lists each
+one: a live terminal it started here or on another machine, one that such a
+terminal started, or a background task left over from its turn. Wait for the
+job, or ask the delegate about it. Pass `--end-jobs` only when you have judged
+each listed job a leftover, such as a dev server. The command names any job
+that was started to outlive the delegate and still runs. Jobs on a machine
+that `hc machine ls` does not show as `connected` cannot be seen, so the
+command refuses and names the machine. Connect it, or pass `--allow-unseen`
+when the delegate had no work there. Neither flag stands in for the other, and
+`--now` and `--relayed` pass neither. When something changes between the
+command's two checks, it refuses whatever the flags: run it again. The
+watcher's `rule ·` line counts only delegates that could be ended with no
+flag.
 
 `delegate_end.py --resume <name>` starts the same session in a new terminal
 and tab with the same name and label. The watcher prints that command beside

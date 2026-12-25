@@ -82,9 +82,9 @@ TAB_NAME_MAX_CHARS = 100
 SECONDS_TO_WAIT_FOR_AGENT = 60
 
 
-def run(command: list[str], cwd: str | None = None) -> str:
+def run(command: list[str], cwd: str | None = None, timeout: int = COMMAND_TIMEOUT_SECONDS) -> str:
     try:
-        proc = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS)
+        proc = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise CheckError(f"{command[0]}: {error}")
     if proc.returncode != 0:
