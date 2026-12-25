@@ -87,7 +87,7 @@ from brief_additions import add_report_section, add_shell_commands_line  # noqa:
 from fleet import CheckError  # noqa: E402
 from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
 
-CLAUDE_CODE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+CLAUDE_CODE_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 CLAUDE_CODE_MODELS = ("sonnet", "opus", "fable")
 WAITS_ON_THE_USER = 3
 # Text that only Codex's blocking startup screens show, mapped to each screen's title. The titles themselves also
@@ -165,7 +165,8 @@ def main() -> int:
                                         "one that finished no turn yet. Codex: any model Codex takes; without it, "
                                         "Codex's default")
     parser.add_argument("--effort", choices=CLAUDE_CODE_EFFORTS,
-                        help="Claude Code's effort level; pass again with --resume when set at start")
+                        help="Claude Code's effort level, or ultracode, which only the user may ask for; "
+                             "pass again with --resume when set at start")
     parser.add_argument("--resume", metavar="SESSION", help="start this existing session again instead of a new one")
     parser.add_argument("--in-main-checkout", action="store_true",
                         help="allow a --cwd inside a repo's main checkout, for a domain that works there on purpose")
