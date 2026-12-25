@@ -20,12 +20,16 @@ and what they then see, as in "Press Esc in the open menu. It closes, and the
 text typed before is still in the field.", or what a reader understands after
 one read. "Looks good" is not a point. Use the user's words where they exist,
 and add what they did not mention, such as what is left on screen after
-backing out. For work the user will not see or use, such as a refactor, put
-one line under the heading instead: `Not visible to the user: <reason>`.
+backing out. For work that runs unseen but that the user relies on, name
+what they find afterwards, such as one backup for each night. Only when they
+will find no difference, as after a refactor, put one line under the heading
+instead: `Not visible to the user: <reason>`.
 `delegate_start.py` refuses a brief that has neither.
 
-A newer message from the user always replaces a point. Keep the old entry,
-add "replaced by the user, <date>" to it, and write the new one below it.
+A newer message from the user always replaces a point. Keep the old entry and
+end it with "replaced by the user, <date>", so that it no longer counts toward
+the three. Write the new point below it, unless the message only makes the old
+one pointless.
 
 ```markdown
 # Brief: <task in a few words>

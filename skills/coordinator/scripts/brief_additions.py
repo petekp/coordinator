@@ -92,7 +92,7 @@ def insert_before(text: str, end: int | None, addition: str, closing_line: str |
     if (head + added).splitlines()[-1:] != [""]:
         added += line_break
     added += addition.replace("\n", line_break) + line_break
-    if tail:
+    if tail and tail.splitlines()[0].strip():
         added += line_break
     return head + added + tail
 
@@ -129,8 +129,8 @@ def add_report_section(brief: str, coordinator_address: str) -> bool:
 
 
 def add_points_request(brief: str) -> bool:
-    """Ask for a report on each point, at the end of the brief's Report section, or of the brief when it has none.
-    True when it did. A brief without points, or one that already asks, is left as it is."""
+    """Ask for a report on each point, right after the brief's Report heading, or at the brief's end when it has
+    none. True when it did. A brief without points, or one that already asks, is left as it is."""
     path = Path(brief)
     with path.open(encoding="utf-8", newline="") as opened:
         text = opened.read()
@@ -143,7 +143,7 @@ def add_points_request(brief: str) -> bool:
     if POINTS_REQUEST_WORDS in " ".join(" ".join(asked_in).lower().replace(",", "").split()):
         return False
     with path.open("w", encoding="utf-8", newline="") as written:
-        written.write(insert_before(text, own_end, POINTS_REQUEST, closing_line))
+        written.write(insert_before(text, None if own is None else own + 1, POINTS_REQUEST, closing_line))
     return True
 
 

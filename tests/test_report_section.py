@@ -28,22 +28,27 @@ class TestReportSection(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout.strip()
 
-    def test_a_briefs_own_report_section_is_asked_once_for_each_point(self):
+    def test_the_request_on_points_goes_right_after_the_report_heading_once(self):
         brief = self.sb.root / "BRIEF.md"
-        own = f"# Brief\n\n{POINTS}## Report\n\nReply with a summary.\n"
-        rest = "## Notes\n\nA point is met, not met or not tried.\n"
-        brief.write_text(f"{own}\n{rest}")
-        self.add_to(brief)
-        self.assertEqual(self.ask_about_points(brief), "True")
-        written = brief.read_text()
-        self.assertTrue(written.startswith(own), written)
-        self.assertTrue(written.endswith(f"\n\n{rest}"), written)
-        self.assertEqual(written[len(own):-len(rest)].count("met, not met or not tried"), 1, written)
-        self.assertEqual(self.ask_about_points(brief), "False")
-        self.assertEqual(brief.read_text(), written)
+        head = f"# Brief\n\n{POINTS}## Report\n"
+        rest = ("\nWrite `REPORT.md`. Then add these three headings:\n\n## Questions for the user\n\n## Issues filed\n\n"
+                "## Findings\n\nA point is met, not met or not tried.\n")
+        asked = f"{head}\n{brief_additions.POINTS_REQUEST}\n{rest}"
+        for line_break in ("\n", "\r\n"):
+            brief.write_bytes((head + rest).replace("\n", line_break).encode())
+            self.assertEqual(self.ask_about_points(brief), "True")
+            self.assertEqual(brief.read_bytes().decode(), asked.replace("\n", line_break))
+            self.assertEqual(self.ask_about_points(brief), "False")
 
         brief.write_text(f"# Brief\n\n{POINTS}## Report\n\n- Each point: met, not met, or\n  not tried.\n")
         self.assertEqual(self.ask_about_points(brief), "False")
+
+    def test_the_request_on_points_closes_a_code_block_that_a_brief_without_a_report_heading_leaves_open(self):
+        brief = self.sb.root / "BRIEF.md"
+        start = f"{POINTS}## Questions for the user\n\n## Issues filed\n\n## Findings\n\n~~~text\nx"
+        brief.write_text(start)
+        self.assertEqual(self.ask_about_points(brief), "True")
+        self.assertEqual(brief.read_text(), f"{start}\n~~~\n\n{brief_additions.POINTS_REQUEST}\n")
 
     def test_only_a_brief_with_points_is_asked_about_them(self):
         brief = self.sb.root / "BRIEF.md"

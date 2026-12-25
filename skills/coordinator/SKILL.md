@@ -93,9 +93,10 @@ notes are for changes. When they then ask for a change, that is an item.
    - Answer it when it needs no change. Build nothing until they ask for it.
    - Build it here when it fits one turn: a few files, verified in the
      same turn, with no worktree or branch, and no running app, device,
-     browser or terminal render needed to check it. Your own pages, messages
-     and documents need points too, as brief.md says: list them in the reply
-     when you start, then try and deliver the work as Verify says.
+     browser or terminal render needed to check it. Also build your own pages
+     and documents here, and check a page in a headless browser. Write points
+     for these and for a message to someone else, as brief.md says: list them
+     when you start, then follow Verify. An ordinary reply needs none.
    - Delegate everything else.
 4. Record what outlives the turn in the notes, in the same turn: done,
    delegated with its handle, or waiting on the user with the ask.
@@ -183,9 +184,9 @@ delegate:
 
 - Ask the user only what changes the whole brief; a later choice becomes a
   stop point in the brief. When they asked for the item, starting needs no
-  further yes; the reply names the tab and the brief's goal, lists its points
-  and does not wait. When the user corrects a point, tell the delegate and
-  change the brief.
+  further yes; the reply names the tab and the brief's goal, lists any points
+  it has and does not wait. When the user corrects a point, tell the delegate
+  and change the brief.
 - Start every delegate with `scripts/delegate_start.py`, as start.md says.
   A bare `hc run` sets no label, runs no cap check and leaves no record
   when the delegate ends.
@@ -216,19 +217,21 @@ together.
 inside the brief, the checks ran, shown by a log and its exit status, and no
 stop point was crossed. On drift, ask the delegate to revert what lies
 outside the brief and brief it again, then verify the revert yourself.
-Then try the points one by one on the real result, or have one subagent do it
-in your place, never as a second check. Check behavior and obvious visual
+Then try the points one by one on the real result, also those reported as
+met. One subagent may do it instead of you. Check behavior and obvious visual
 faults, such as cut-off text, overlapping parts or a missing state, and leave
 taste to the user. Try a page in a headless browser. For an app that needs
-their screen or a device, follow their rules for that. A point that waits for
-their yes stays "not tried". Send an unmet point back to the delegate.
-Then give the user the outcome and what waits on them, and leave the tab
-open for their review. Say first which points nobody has tried, and why, and
-do not call that work done. When all were tried and met, add nothing about
-points. An early look at a first version is labelled as one and skips this
-check. Every count, cause and PR state in a reply comes from
-a command run that turn, or is marked unverified. Before recommending a fix,
-check that something uses the code it targets.
+their screen or a device, follow their rules. A point you cannot try yet,
+because it needs their yes or something only they have, stays "not tried".
+Send an unmet point back to the delegate. Then give the user the outcome and
+what waits on them, and leave the tab open for their review. Say first which
+points nobody has tried, and why, and do not call that work done. You may ask
+to merge it when the question names those points. When all are met, add
+nothing about points. An early look at a first version skips only trying the
+points: say once that it is one, and do not list them as untried. Every
+count, cause and PR state in a reply comes from a command run that turn, or
+is marked unverified. Before recommending a fix, check that something uses
+the code it targets.
 
 Have a subagent read each screenshot or other image and return a one-line
 verdict. Read an image yourself only when the user sent it to this session

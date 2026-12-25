@@ -211,10 +211,8 @@ def main() -> int:
                 f"{cwd} is inside a repo's main checkout. A delegate works in a linked worktree of its own: create "
                 f"one with `git -C {cwd} worktree add <parent>/worktrees/<repo>/<name> -b <branch> <base>` and pass "
                 "it as --cwd. A domain that works in this shared checkout on purpose passes --in-main-checkout")
-        problem = brief_points.points_problem(Path(brief).read_text(encoding="utf-8")) if brief else None
-        if problem:
-            raise CheckError(f"{brief} {problem}. Nothing was started and the brief was not changed.\n"
-                             f"{brief_points.TEXT_TO_ADD}")
+        if brief:
+            brief_points.check_brief(brief)
         if keep_scratch_out_of_git(cwd):
             print(f"Git did not ignore .scratch/ in {cwd}, so it was added to the repo's info/exclude")
         if fleet.find_agent(herd.agents, args.name):
