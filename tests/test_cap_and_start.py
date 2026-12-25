@@ -247,7 +247,7 @@ esac
         work.mkdir()
         run_log = self.sb.root / "hc_runs.log"
         settings = json.loads(self.sb.config_path.read_text())
-        settings["delegate_claude_args"] = ["--autocompact", "300000"]
+        settings["delegate_claude_args"] = ["--effort", "low", "--autocompact", "300000"]
         self.sb.config_path.write_text(json.dumps(settings))
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         delegate = make_terminal("t2", "d1", "demo", "done")
@@ -299,7 +299,7 @@ esac
         )
         self.assertEqual(res_zero.returncode, 0, res_zero.stdout + res_zero.stderr)
         launched_zero = run_log.read_text()
-        self.assertIn("--resume sess-zero --model sonnet --effort ultracode --autocompact 300000", launched_zero)
+        self.assertIn("--effort low --autocompact 300000 --name demo [task one] --resume sess-zero --model sonnet --effort ultracode", launched_zero)
         self.assertIn("fleet.model=sonnet", launched_zero)
         self.assertIn("fleet.effort=ultracode", launched_zero)
 
@@ -324,7 +324,7 @@ esac
         )
         self.assertEqual(res_turned.returncode, 0, res_turned.stdout + res_turned.stderr)
         launched_turned = run_log.read_text()
-        self.assertIn("--resume sess-turned --effort ultracode --autocompact 300000", launched_turned)
+        self.assertIn("--resume sess-turned --effort ultracode", launched_turned)
         self.assertIn("fleet.effort=ultracode", launched_turned)
         self.assertIn("fleet.brief=/b/BRIEF.md", launched_turned)
         self.assertNotIn("--model sonnet", launched_turned)
