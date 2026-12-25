@@ -40,6 +40,7 @@ from watch_github import GithubWatch  # noqa: E402
 from watch_lock import take_state_lock  # noqa: E402
 from watch_parent import parent_shell_gone, started_with_trailing_ampersand, tell_owner_it_stopped  # noqa: E402
 from watch_prs import ended_lines  # noqa: E402
+from watch_quiet import QuietReminder  # noqa: E402
 from watch_rules import rule_lines  # noqa: E402
 
 
@@ -192,6 +193,7 @@ def main():
     backlog_ok_at = started_at
     github = GithubWatch(saved, started_at, args.domain, args.pr, enabled=not github_off,
                          inbox_enabled=inbox_enabled, new_prs_enabled=new_prs_enabled)
+    quiet = QuietReminder(saved, args.domain if fleet_shown else None)
     clock = MacClock(saved.get("clock"))
     owner_missing_since = None
     name_missing_since = {name: None for name in args.agent if not agents_seen.get(name, {}).get("present")}
@@ -209,7 +211,7 @@ def main():
     def save_state(pending, force=False):
         state_saver.save({"source": STATE_SOURCE, "agents": agents_seen, "pending": pending,
                           "last_wake_at": last_wake_at, "clock": clock.reading(), "watched_agents": watched_names(),
-                          "due_fired": due_fired, "later_reviewed": later_reviewed, **github.saved_fields(),
+                          "due_fired": due_fired, "later_reviewed": later_reviewed, **github.saved_fields(), **quiet.saved_fields(),
                           "slot_wake": bool(args.domain) and fleet_shown}, force=force)
 
     def prune():
@@ -294,6 +296,7 @@ def main():
                     return end(blind)
 
             save_state(events)
+            quiet.poll(last_agents)
 
             now = time.time()
             if events and first_event_at is None:
@@ -301,9 +304,13 @@ def main():
             if first_urgent_at is None and any(URGENT.search(line) for line in events):
                 first_urgent_at = now
             wake_at = wake_time(first_event_at, first_urgent_at, last_wake_at)
-            if wake_at is not None and now >= wake_at:
+            events_due = wake_at is not None and now >= wake_at
+            reminder_due = wake_at is None and quiet.due(last_agents, last_wake_at + NON_URGENT_GAP_SECONDS)
+            if events_due or reminder_due:
                 event_stream.close()
                 for line in events:
+                    print(line, flush=True)
+                for line in quiet.take_line(last_agents):
                     print(line, flush=True)
                 last_wake_at = now
                 prune()

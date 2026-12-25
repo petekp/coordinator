@@ -104,6 +104,15 @@ the tab and do not send again.
   or under one, is skipped. It prints once for each date and item, so an
   edit after the item's first 60 characters does not print it again.
 
+  With `--domain`, `quiet <n> delegates without a response for …` is one of
+  the other events too. It names each delegate that passed `idle_hours`, the
+  jobs it still runs and what is left to relay. On this line, run
+  `delegate_end.py --list-idle` and settle each delegate it names, as "End a
+  quiet delegate" says: relay what it holds, judge its jobs, then end it. Leave
+  one whose job is still needed. The line does not repeat for a delegate until
+  it has responded and gone quiet again, except once when its last job ends, or
+  when a machine whose jobs could not be seen connects.
+
   With `--domain`, `issue <number> · <title> · <url>` is one of the other
   events too. It means an open issue was created in a repo your domain owns,
   and neither your notes nor an open item in your inbox names it. Your
@@ -224,19 +233,22 @@ the tab and do not send again.
 
 ## End a quiet delegate
 
-A delegate whose task is unfinished and that has given no response for a
-day is ended, and resumed when a review, an answer or a check result
-arrives for it. An idle session holds about half a gigabyte of memory, and
-its prompt cache expires long before a day passes.
+A delegate whose task is unfinished and that has given no response for the
+config's `idle_hours`, 24 by default, is ended, and resumed when a review, an
+answer or a check result arrives for it. An idle session holds about half a
+gigabyte of memory, and its prompt cache expires long before a day passes.
+A resumed delegate counts as quiet from when it was resumed, until it
+responds. The limit is for unfinished work only. A delegate whose task is
+finished is cleaned up in the turn it finishes, and never waits for the limit.
 
 `<scripts>/delegate_end.py --list-idle` lists yours, each with the command
-that ends it. Run it at Start and when the watcher prints its `rule ·` line
-about quiet delegates. Ending stops the session and removes its terminal and
+that ends it. Run it at Start and when the watcher prints its `quiet` line, or
+its `rule ·` line about quiet delegates. Ending stops the session and removes its terminal and
 tab. The worktree, branch, item in Open, transcript and inbox items stay,
 and `fleet_status.py` lists the delegate as ended. The command refuses a
 delegate whose inbox holds questions, tasks or open findings, or whose
 `REPORT.md` lists entries under "Findings", and lists each. It also
-refuses a `REPORT.md` that cannot be read, and a delegate without
+refuses an inbox or a `REPORT.md` that cannot be read, and a delegate without
 `fleet.brief` that shares its folder when no report of its own is found.
 Relay each to
 the user, leave a note for the owner of a finding outside your domain, or

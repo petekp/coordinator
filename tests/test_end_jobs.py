@@ -183,13 +183,22 @@ class TestEndWithRunningJobs(unittest.TestCase):
         self.save("t2.json", self.with_task("watch the build", state="done"))
         self.assert_ended("--now")
 
+    def test_a_resumed_delegate_is_not_quiet_from_its_last_response_before_it_was_ended(self):
+        self.responded(hours_ago=30)
+        a_minute_ago = (dt.datetime.now(dt.timezone.utc).timestamp() - 60) * 1000
+        self.save("t2.json", dict(self.delegate, created_ms=a_minute_ago))
+        self.assertIn("No delegate of yours has been quiet", self.delegate_end("--list-idle").stdout)
+        self.assertNotIn("quiet", self.rule_lines())
+        self.assertIn("d1 last responded or was resumed 1m ago, under a day; pass --now", self.assert_refused())
+        self.assert_ended("--now")
+
     def test_every_block_is_reported_at_once_with_its_flag(self):
         self.responded(hours_ago=1)
         self.runs(CHILD)
         self.machines("machines.json", m2="disconnected")
         self.save("t2.json", dict(self.delegate, labels=dict(self.delegate["labels"], **{"inbox.findings": "1"})))
         refused = self.assert_refused()
-        for expected in ("d1 responded 1h ago", "--now", "t5 build (make)", "--end-jobs", "jobs on m2", "--allow-unseen",
+        for expected in ("d1 last responded or was resumed 1h ago", "--now", "t5 build (make)", "--end-jobs", "jobs on m2", "--allow-unseen",
                          "d1's inbox holds 1 item", "--relayed"):
             self.assertIn(expected, refused)
         self.assert_ended("--now", "--end-jobs", "--allow-unseen", "--relayed")

@@ -62,8 +62,8 @@ leaves out.
    Open, by terminal name or session id. Sessions the user started
    themselves in the domain's checkouts show there too: report what they
    wait on, and leave their work to them. Then run the fleet-sweep skill,
-   and end the delegates quiet for a day, as fleet.md's "End a quiet
-   delegate" says. Done when each delegate is known to be working, settled,
+   and end the delegates quiet for the config's `idle_hours` (default 24),
+   as fleet.md's "End a quiet delegate" says. Done when each delegate is known to be working, settled,
    ended or gone, and the sweep is done.
 5. Survey the domain's own state in a background subagent meanwhile:
    uncommitted work, the user's open PRs, failing checks.

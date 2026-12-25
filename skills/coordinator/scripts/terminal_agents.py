@@ -9,7 +9,7 @@ import os
 from background_tasks import only_waiting, running_tasks, still_running
 from claude_transcripts import last_response
 from fleet_sessions import session_of, session_of_process
-from terminal_fields import label_count, session_in_arguments, status_since
+from terminal_fields import label_count, session_in_arguments, started_at, status_since
 
 AGENT_PROGRAM = "claude-code"
 CLAUDE = "claude"
@@ -27,6 +27,7 @@ def as_agent(terminal: dict) -> dict:
     return dict(
         address=terminal["address"],
         name=terminal.get("name"),
+        started_at=started_at(terminal),
         status=status.get("state"),
         status_since=status_since(terminal),
         still_running=still_running(terminal),
