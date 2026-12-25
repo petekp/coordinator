@@ -183,7 +183,7 @@ esac
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("2 of 3 working", res.stdout)
 
-    def test_delegate_end_ends_a_delegate_with_leftover_tasks_but_refuses_one_mid_turn(self):
+    def test_delegate_end_ends_leftover_tasks_only_when_told_and_never_a_delegate_mid_turn(self):
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         delegate = make_terminal("t2", "d1", "demo", "working")
         delegate["labels"]["inbox.session"] = "sess-d1"
@@ -191,7 +191,7 @@ esac
         delegate["records"] = {"b1": {"state": "working", "title": "npm run dev"}}
         mid_turn = dict(delegate, status={"state": "working", "app": "claude-code", "msg": "Running the tests"})
 
-        def run_end(terminal: dict):
+        def run_end(terminal: dict, *flags: str):
             self.sb.write_stub("hc", f"""
 case "$1 $2" in
   "ls "*) echo '{{"terminals":[{{"address":"t1","agent":"claude-code","status":"done"}},{{"address":"t2","agent":"claude-code","status":"idle"}}]}}' ;;
@@ -202,13 +202,16 @@ case "$1 $2" in
   *) echo "unexpected hc $*" >&2; exit 9 ;;
 esac
 """)
-            return self.sb.run_script(COORD_SCRIPTS / "delegate_end.py", "d1", "--now",
+            return self.sb.run_script(COORD_SCRIPTS / "delegate_end.py", "d1", "--now", *flags,
                                       env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
 
-        refused = run_end(mid_turn)
+        refused = run_end(mid_turn, "--end-jobs")
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("d1 is working", refused.stdout)
-        ended = run_end(delegate)
+        kept = run_end(delegate)
+        self.assertEqual(kept.returncode, 1, kept.stdout + kept.stderr)
+        self.assertIn("background task: npm run dev", kept.stdout)
+        ended = run_end(delegate, "--end-jobs")
         self.assertEqual(ended.returncode, 0, ended.stdout + ended.stderr)
         self.assertIn("leftover tasks stopped with it", ended.stdout)
 

@@ -64,6 +64,8 @@ class Sandbox:
 
     def write_stub(self, name: str, script: str) -> Path:
         path = self.bin_dir / name
+        if name == "hc" and "machine" not in script:
+            script = f'if [ "$1 $2" = "machine ls" ]; then echo \'{{"machines":[]}}\'; exit 0; fi\n{script}'
         path.write_text("#!/bin/sh\n" + script)
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return path
