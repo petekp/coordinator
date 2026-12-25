@@ -57,6 +57,12 @@ export function openNode(project, node) {
   else run("space.select", { id: project.id });
 }
 
+// `scroll_to_item` stops as soon as the whole item shows, which leaves a row at the bottom under the
+// fade. The item reaches below its row by the fade's height, and the rows after it do not move.
+function withFadeSpace(row) {
+  return v_flex().flex_none().pb(FADE_HEIGHT).mb(-FADE_HEIGHT).child(row);
+}
+
 class ProjectsList {
   constructor(view, cx) {
     this.view = view;
@@ -181,8 +187,11 @@ class ProjectsList {
     const moved = this.followScreen(projects, onScreen, isRail);
     if (moved && empty.some((s) => s.id === onScreen)) this.isEmptyOpen = true;
     const { items, shownAt, keptAt = -1 } = isRail ? this.railItems(t, projects, onScreen) : this.listItems(t, projects, onScreen, empty);
-    if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
-    if (keptAt >= 0) this.scroll.scroll_to_item(keptAt);
+    const scrollTo = keptAt >= 0 ? keptAt : moved ? shownAt : -1;
+    if (scrollTo >= 0) {
+      items[scrollTo] = withFadeSpace(items[scrollTo]);
+      this.scroll.scroll_to_item(scrollTo);
+    }
     this.keepInView = null;
     const machineStrip = this.machineStrip.render(t, every, isRail);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
