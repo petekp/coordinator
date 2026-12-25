@@ -20,7 +20,7 @@ cap check in [fleet.md](fleet.md) and sets the labels it describes.
    worktree and a folder outside Git need neither.
 2. Brief: write it from brief.md into the worktree's `.scratch/BRIEF.md`.
 3. Start it:
-   `<scripts>/delegate_start.py <name> --task "<task>" --cwd <worktree> --brief <brief path> --model <sonnet|opus|fable> [--effort <low|medium|high|xhigh|max>]`.
+   `<scripts>/delegate_start.py <name> --task "<task>" --cwd <worktree> --brief <brief path> --model <sonnet|opus|fable> [--effort <low|medium|high|xhigh|max|ultracode>]`.
    For a Codex delegate pass `--agent codex` instead of the Claude Code
    options:
    `<scripts>/delegate_start.py <name> --task "<task>" --cwd <worktree> --brief <brief path> --agent codex [--model <Codex model>]`.
@@ -39,8 +39,15 @@ cap check in [fleet.md](fleet.md) and sets the labels it describes.
    requirements or a hard diagnosis to the delegate. Say in one line why
    you chose the agent and model, in the reply that names the tab. Pass
    `fable` or `--effort` only when the user names them: without `--effort`
-   the delegate runs at the effort in their Claude Code settings. Every
-   Claude Code delegate also gets the config's `delegate_claude_args`, such
+   the delegate runs at the effort in their Claude Code settings.
+   `--effort ultracode` runs the delegate at `xhigh` effort with multi-agent
+   workflows for substantive tasks, so it can use many more tokens: pass it
+   only when the user asks for it for that task, and never put it in
+   `delegate_claude_args`, settings or another default. Give it a model that
+   has `xhigh` effort, such as `sonnet` or `opus`. Ultracode stays off, with no
+   error, on a model without that effort or where workflows are turned off.
+
+   Every Claude Code delegate also gets the config's `delegate_claude_args`, such
    as `["--autocompact", "300000"]` to compact earlier and keep each
    response cheaper, and every delegate gets the environment variables in
    the config's `delegate_env`.

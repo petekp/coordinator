@@ -252,7 +252,7 @@ esac
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         delegate = make_terminal("t2", "d1", "demo", "done")
         delegate["cwd"] = str(work)
-        delegate["labels"].update({"inbox.session": "sess-zero", "fleet.model": "sonnet", "fleet.effort": "low", "herdr.tab": "tab1", "where": "sp1 / demo [task one]"})
+        delegate["labels"].update({"inbox.session": "sess-zero", "fleet.model": "sonnet", "fleet.effort": "ultracode", "herdr.tab": "tab1", "where": "sp1 / demo [task one]"})
         resumed = make_terminal("t3", "d1", "demo", "working")
         hc_script = f"""
 case "$1" in
@@ -290,7 +290,7 @@ esac
         self.assertEqual(end_res.returncode, 0, end_res.stdout + end_res.stderr)
         saved = json.loads((self.sb.state_dir / "ended" / "sess-zero.json").read_text())
         self.assertEqual(saved["model"], "sonnet")
-        self.assertEqual(saved["effort"], "low")
+        self.assertEqual(saved["effort"], "ultracode")
         self.assertIsNone(saved["quiet_since"])
 
         res_zero = self.sb.run_script(
@@ -299,9 +299,9 @@ esac
         )
         self.assertEqual(res_zero.returncode, 0, res_zero.stdout + res_zero.stderr)
         launched_zero = run_log.read_text()
-        self.assertIn("--resume sess-zero --model sonnet --effort low --autocompact 300000", launched_zero)
+        self.assertIn("--resume sess-zero --model sonnet --effort ultracode --autocompact 300000", launched_zero)
         self.assertIn("fleet.model=sonnet", launched_zero)
-        self.assertIn("fleet.effort=low", launched_zero)
+        self.assertIn("fleet.effort=ultracode", launched_zero)
 
         (self.sb.root / "resumed").unlink()
         run_log.write_text("")
@@ -312,7 +312,7 @@ esac
             "session": "sess-turned",
             "program": "claude",
             "model": "sonnet",
-            "effort": "low",
+            "effort": "ultracode",
             "cwd": str(work),
             "brief": "/b/BRIEF.md",
             "ended_at": "2026-11-23T00:00:00+00:00",
@@ -324,7 +324,8 @@ esac
         )
         self.assertEqual(res_turned.returncode, 0, res_turned.stdout + res_turned.stderr)
         launched_turned = run_log.read_text()
-        self.assertIn("--resume sess-turned --effort low --autocompact 300000", launched_turned)
+        self.assertIn("--resume sess-turned --effort ultracode --autocompact 300000", launched_turned)
+        self.assertIn("fleet.effort=ultracode", launched_turned)
         self.assertIn("fleet.brief=/b/BRIEF.md", launched_turned)
         self.assertNotIn("--model sonnet", launched_turned)
 
@@ -366,12 +367,13 @@ esac
         self.sb.write_stub("herdr-app", "echo '{}'\n")
         r1 = self.sb.run_script(
             COORD_SCRIPTS / "delegate_start.py", "d1", "--task", "recover", "--cwd", str(work),
-            "--resume", "sess-crash", "--model", "sonnet", "--effort", "xhigh",
+            "--resume", "sess-crash", "--model", "sonnet", "--effort", "ultracode",
             env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)},
         )
         self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
-        self.assertIn("--resume sess-crash --model sonnet --effort xhigh", run_log.read_text())
-        self.assertIn("sonnet xhigh; resumed", r1.stdout)
+        self.assertIn("--resume sess-crash --model sonnet --effort ultracode", run_log.read_text())
+        self.assertIn("fleet.effort=ultracode", run_log.read_text())
+        self.assertIn("sonnet ultracode; resumed", r1.stdout)
 
         (self.sb.root / "up").unlink()
         run_log.write_text("")
@@ -379,7 +381,7 @@ esac
         ended_dir.mkdir(parents=True, exist_ok=True)
         (ended_dir / "sess-ok.json").write_text(json.dumps({
             "name": "d1", "task": "recover", "domain": "demo", "session": "sess-ok",
-            "program": "claude", "model": "sonnet", "effort": "xhigh", "cwd": str(work), "brief": "/b/BRIEF.md",
+            "program": "claude", "model": "sonnet", "effort": "ultracode", "cwd": str(work), "brief": "/b/BRIEF.md",
             "ended_at": "2026-11-23T00:00:00+00:00",
         }))
         r2 = self.sb.run_script(
@@ -388,12 +390,12 @@ esac
             env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)},
         )
         self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
-        self.assertIn("--resume sess-ok --effort xhigh", run_log.read_text())
+        self.assertIn("--resume sess-ok --effort ultracode", run_log.read_text())
         self.assertIn("fleet.model=sonnet", run_log.read_text())
-        self.assertIn("fleet.effort=xhigh", run_log.read_text())
+        self.assertIn("fleet.effort=ultracode", run_log.read_text())
         self.assertIn("fleet.brief=/b/BRIEF.md", run_log.read_text())
         self.assertNotIn("--model sonnet", run_log.read_text())
-        self.assertIn("sonnet xhigh; resumed", r2.stdout)
+        self.assertIn("sonnet ultracode; resumed", r2.stdout)
         self.assertFalse((ended_dir / "sess-ok.json").exists())
 
 
