@@ -168,6 +168,9 @@ reads half of it.
 - The row shows the first of `problems`, whose `kind` is `battery`, `disk`,
   `memory_pressure` or a word of your own.
 - Write `null` for a value that could not be read. The details leave it out.
+- A machine needs its `id` and `name`, a problem its `text`, and a slot its
+  `kind`. The mod ignores a file that breaks this format and keeps the last
+  reading.
 - Once `written_at` is over 5 minutes old, every row says how old it is.
 
 The details name a terminal by its project. If your snapshot and Herdr name a

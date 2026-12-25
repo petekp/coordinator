@@ -1,6 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { herdrAddress, machineDetails, machineStatus, parseSnapshot } from "../herdr/mods/coordinator-agents/machine-glance.js";
+import { registerHooks } from "node:module";
+import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnapshot } from "../herdr/mods/coordinator-agents/machine-glance.js";
+
+const MODULES = {
+  "gpui-kit": ["div", "image", "svg", "Background", "PathBuilder"],
+  "gpui-base": ["Popup", "h_flex", "v_flex"],
+  herdr: ["appHome", "checking", "exec", "home", "notify", "openOverlay", "pickFiles", "readTextFile", "setShared", "settings", "shared", "watchFolder", "writeTextFile"],
+};
+const stubOf = (names) => `data:text/javascript,${encodeURIComponent(names.map((n) => `export const ${n} = globalThis.stubs.${n};`).join("\n"))}`;
+registerHooks({ resolve: (name, context, next) => (MODULES[name] ? { url: stubOf(MODULES[name]), shortCircuit: true } : next(name, context)) });
+
+function element() {
+  const words = [];
+  const add = (kid) => words.push(...(typeof kid === "string" ? [kid] : kid.words));
+  const node = new Proxy({ words }, {
+    get: (target, name) => target[name] ?? ((...args) => {
+      if (name === "child" || name === "content") add(args[0]);
+      if (name === "children") args[0].forEach(add);
+      if (name === "when" && args[0]) args[1](node);
+      return node;
+    }),
+  });
+  return node;
+}
+
+const disk = {};
+const SNAPSHOT_FILE = "/home/.local/state/machine-glance/snapshot.json";
+const NAMES_FILE = "/app/machine-glance.json";
+globalThis.stubs = {
+  div: element, h_flex: element, v_flex: element, Popup: { new: element },
+  appHome: () => "/app", home: () => "/home", checking: () => false, settings: () => ({ dark: true }),
+  readTextFile: async (path) => disk[path] ?? null,
+  watchFolder: () => Object.assign(new Promise(() => {}), { cancel: () => {} }),
+};
+const { MachineStrip } = await import("../herdr/mods/coordinator-agents/machine-strip.js");
+const THEME = Object.fromEntries(["dim", "muted", "foreground", "hover", "popover"].map((name) => [name, "#808080"]));
 
 const NOW = Date.parse("2026-03-04T15:41:30-08:00");
 const minutesAgo = (minutes) => new Date(NOW - minutes * 60000).toISOString();
@@ -85,8 +120,84 @@ test("addresses use this computer's Herdr names for the machines", () => {
   assert.deepEqual(["studio/a1", "mini/a1", "laptop/a1"].map((a) => herdrAddress(a, names)), ["a1", "den/a1", "laptop/a1"]);
 });
 
-test("a file in another format is refused", () => {
-  assert.throws(() => parseSnapshot("{ half a file"));
-  assert.throws(() => parseSnapshot(JSON.stringify({ ...reading(), version: 2 })));
-  assert.throws(() => parseSnapshot(JSON.stringify({ ...reading(), written_at: null })));
+test("a top entry with no core count shows none, and makes its project's total unknown", () => {
+  const { top } = detailsOf({
+    top: [{ terminal: "studio/a1", cores: 1.2, memory_gb: 2 }, { terminal: "studio/a2", cores: null, memory_gb: 1 }, { name: "Browser", cores: 0.4, memory_gb: 4 }, { name: "System", cores: null, memory_gb: null }],
+  }, (address) => (address.startsWith("studio/a") ? "Bakery" : null));
+  assert.deepEqual(top, [
+    { name: "Browser", cores: "0.4 cores", memory: "4 GB" },
+    { name: "Bakery", cores: null, memory: "3 GB" },
+    { name: "System", cores: null, memory: null },
+  ]);
+});
+
+test("a tiny amount never reads as 0", () => {
+  const { top } = detailsOf({ top: [{ name: "System", cores: 0.02, memory_gb: 0.03 }] });
+  assert.deepEqual(top, [{ name: "System", cores: "under 0.1 cores", memory: null }]);
+});
+
+const textOf = (machine) => JSON.stringify(reading(machine));
+const MALFORMED = [
+  ["half a file", "{ half"],
+  ["null", "null"],
+  ["another version", JSON.stringify({ ...reading(), version: 2 })],
+  ["no time", JSON.stringify({ ...reading(), written_at: null })],
+  ["a null machine", JSON.stringify({ ...reading(), machines: [null] })],
+  ["a machine with no id", textOf({ id: undefined })],
+  ["a machine with no name", textOf({ name: undefined })],
+  ["a machine with a null name", textOf({ name: null })],
+  ["a null problem", textOf({ problems: [null] })],
+  ["a problem with no text", textOf({ problems: [{ kind: "disk" }] })],
+  ["a null slot", textOf({ slots: [null] })],
+  ["a slot with no kind", textOf({ slots: [{ total: 1, free: 1, holders: [] }] })],
+  ["a null holder", textOf({ slots: [{ kind: "vm", total: 1, free: 0, holders: [null] }] })],
+  ["a null top entry", textOf({ top: [null] })],
+  ["a core count in words", textOf({ top: [{ name: "Browser", cores: "two", memory_gb: 1 }] })],
+];
+for (const [what, text] of MALFORMED) {
+  test(`a snapshot with ${what} is refused`, () => assert.throws(() => parseSnapshot(text)));
+}
+
+test("a slot of an unknown kind is shown under its own name", () => {
+  const snapshot = parseSnapshot(textOf({ slots: [slot("printer", 2, 1)] }));
+  assert.deepEqual(machineDetails(snapshot, snapshot.machines[0], NOW, () => null).slots, [{ label: "printer", value: "1 of 2 free" }]);
+});
+
+test("the file of Herdr's names must be a map of names", () => {
+  assert.deepEqual(parseHerdrNames('{ "studio": "" }'), { studio: "" });
+  for (const text of ["null", "[]", '"studio"', '{ "studio": null }']) assert.throws(() => parseHerdrNames(text));
+});
+
+test("malformed files keep the last reading, and a corrected file replaces it", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  let wake = () => {};
+  const cx = { notify: () => {}, sleep: () => new Promise((resolve) => { wake = resolve; }), spawn: (body) => { body(cx); } };
+  const now = (machine) => JSON.stringify({ ...reading(machine), written_at: new Date().toISOString() });
+  const write = async (files) => {
+    Object.assign(disk, files);
+    wake();
+    await settled();
+  };
+  const strip = new MachineStrip(cx);
+  const words = () => strip.render(THEME, [], false)?.words ?? null;
+  await settled();
+  assert.equal(words(), null);
+  await write({ [SNAPSHOT_FILE]: JSON.stringify({ ...reading(), machines: [null] }) });
+  assert.equal(words(), null);
+  await write({ [SNAPSHOT_FILE]: now({ busy: true }) });
+  assert.deepEqual(words(), ["Studio", "Busy"]);
+  await write({ [SNAPSHOT_FILE]: textOf({ name: null }), [NAMES_FILE]: "null" });
+  assert.deepEqual(words(), ["Studio", "Busy"]);
+  await write({ [SNAPSHOT_FILE]: now({ top: [{ terminal: "studio/a1", cores: null, memory_gb: 1 }] }) });
+  strip.toggle("studio", cx);
+  assert.ok(words().includes("Unknown session"));
+});
+
+test("a redraw that fails gives no rows instead of throwing", (t) => {
+  t.mock.method(console, "log", () => {});
+  const strip = new MachineStrip({ spawn: () => {} });
+  strip.snapshot = reading();
+  assert.equal(strip.render({}, [], false), null);
+  assert.deepEqual(strip.render(THEME, [], false).words.slice(0, 1), ["Studio"]);
 });

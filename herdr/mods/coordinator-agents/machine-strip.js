@@ -5,7 +5,7 @@
 import { div } from "gpui-kit";
 import { Popup, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, home, readTextFile, settings, watchFolder } from "herdr";
-import { herdrAddress, machineDetails, machineStatus, parseSnapshot } from "./machine-glance.js";
+import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnapshot } from "./machine-glance.js";
 import { mix } from "./tile.js";
 
 const SNAPSHOT = ".local/state/machine-glance/snapshot.json";
@@ -39,6 +39,16 @@ function palette(t) {
 
 const never = () => new Promise(() => {});
 
+// What a file's text says, or `last` when it can't be read.
+function parsedOr(last, parse, text) {
+  try {
+    return parse(text);
+  } catch (e) {
+    log(e);
+    return last;
+  }
+}
+
 // Watching fails when the folder does not exist yet. The timer then finds the file.
 function watchSnapshot() {
   try {
@@ -53,6 +63,7 @@ export class MachineStrip {
   constructor(cx) {
     this.text = null;
     this.snapshot = null;
+    this.namesText = null;
     this.herdrNames = {};
     // The id of the machine whose details are open.
     this.open = null;
@@ -64,23 +75,35 @@ export class MachineStrip {
     let shown = null;
     for (;;) {
       const watch = watchSnapshot();
-      await this.load().catch(log);
-      const now = this.whatShows();
-      if (now !== shown) cx.notify();
-      shown = now;
-      await Promise.race([watch?.catch(never) ?? never(), cx.sleep(CHECK_MS)]);
+      const change = watch?.catch(never) ?? never();
+      try {
+        await this.load();
+        const now = this.whatShows();
+        if (now !== shown) cx.notify();
+        shown = now;
+      } catch (e) {
+        log(e);
+      }
+      await Promise.race([change, cx.sleep(CHECK_MS)]);
       watch?.cancel();
     }
   }
 
-  // A file that can't be parsed keeps the last reading, which then shows its age.
+  // A snapshot that can't be parsed keeps the last reading, which then shows its age.
   async load() {
-    const [text, names] = await Promise.all([readTextFile(snapshotFile()), readTextFile(`${appHome()}/${HERDR_NAMES}`)]);
-    if (text !== this.text) {
-      this.text = text;
-      this.snapshot = text === null ? null : parseSnapshot(text);
-    }
-    this.herdrNames = names ? JSON.parse(names) : {};
+    const read = (path, take) => readTextFile(path).then(take).catch(log);
+    await Promise.all([
+      read(snapshotFile(), (text) => {
+        if (text === this.text) return;
+        this.text = text;
+        this.snapshot = text === null ? null : parsedOr(this.snapshot, parseSnapshot, text);
+      }),
+      read(`${appHome()}/${HERDR_NAMES}`, (text) => {
+        if (text === this.namesText) return;
+        this.namesText = text;
+        this.herdrNames = text === null ? {} : parsedOr(this.herdrNames, parseHerdrNames, text);
+      }),
+    ]);
   }
 
   // Changes when a redraw would show something else.
@@ -97,7 +120,18 @@ export class MachineStrip {
   }
 
   // The strip, or null with no snapshot. `projects` gives the names of the projects that terminals belong to.
+  // An error here would stop the whole projects list from drawing.
   render(t, projects, isRail) {
+    try {
+      return this.strip(t, projects, isRail);
+    } catch (e) {
+      log(e);
+      this.open = null;
+      return null;
+    }
+  }
+
+  strip(t, projects, isRail) {
     const machines = this.snapshot?.machines ?? [];
     if (!machines.length) return null;
     const colors = palette(t);
@@ -122,9 +156,10 @@ export class MachineStrip {
     const base = h_flex().id(`glance-${id}`).h(ROW_HEIGHT).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .when(isOpen, (el) => el.bg(t.hover))
       .hover((s) => s.bg(t.hover))
+      .tooltip(`${name}: ${parts.map((p) => p.text).join(" · ")}`)
       .on_click((_e, cx) => this.toggle(id, cx));
     if (isRail) {
-      return base.justify_center().text_color(colors[parts.at(-1).tone]).tooltip(`${name}: ${parts.map((p) => p.text).join(" · ")}`)
+      return base.justify_center().text_color(colors[parts.at(-1).tone])
         .child(div().min_w(0).truncate().child(name));
     }
     return base.pl(8).pr(10).gap(8).text_color(t.muted)
@@ -145,7 +180,7 @@ export class MachineStrip {
         .child(div().id(`fact-${label}`).min_w(0).truncate().tooltip(value).child(value)));
     const using = (row) => h_flex().h(FACT_HEIGHT).gap(10).items_center()
       .child(div().flex_1().min_w(0).truncate().child(row.name))
-      .child(div().flex_none().text_color(colors.value).child(row.cores))
+      .child(div().flex_none().text_color(colors.value).child(row.cores ?? ""))
       .child(h_flex().flex_none().w(MEMORY_WIDTH).justify_end().text_color(colors.value).child(row.memory ?? ""));
     return v_flex().id("machine-card").w(CARD_WIDTH).px(16).py(14).rounded(12).bg(t.popover).shadow_lg().text_size(12.5).text_color(colors.label)
       .on_mouse_down_out((_e, cx) => {

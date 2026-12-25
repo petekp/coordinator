@@ -18,11 +18,49 @@ const SLOT_KINDS = [
 ];
 const MEMORY = { normal: "Not short", warning: "Getting short", critical: "Short" };
 
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value) => typeof value === "string" && value !== "";
+const isTime = (value) => isText(value) && !Number.isNaN(Date.parse(value));
+const orMissing = (isValid) => (value) => value == null || isValid(value);
+const isTextOrMissing = orMissing((value) => typeof value === "string");
+const isNumberOrMissing = orMissing(Number.isFinite);
+const listOf = (isEntry) => orMissing((value) => Array.isArray(value) && value.every(isEntry));
+const objectWith = (fields) => (value) => isObject(value) && Object.entries(fields).every(([key, isValid]) => isValid(value[key]));
+
+const isMachine = objectWith({
+  id: isText,
+  name: isText,
+  read_at: orMissing(isTime),
+  cores: isNumberOrMissing,
+  cpu_percent: isNumberOrMissing,
+  disk_available_gb: isNumberOrMissing,
+  memory_pressure: isTextOrMissing,
+  power: orMissing(objectWith({ percent: isNumberOrMissing })),
+  problems: listOf(objectWith({ text: isText })),
+  slots: listOf(objectWith({
+    kind: isText,
+    total: isNumberOrMissing,
+    free: isNumberOrMissing,
+    holders: listOf(objectWith({ terminal: isTextOrMissing, label: isTextOrMissing })),
+  })),
+  top: listOf(objectWith({ terminal: isTextOrMissing, name: isTextOrMissing, cores: isNumberOrMissing, memory_gb: isNumberOrMissing })),
+});
+
+// Throws unless every value the list shows has the type it needs, so nothing that draws checks again.
 export function parseSnapshot(text) {
   const snapshot = JSON.parse(text);
-  const isReadable = snapshot?.version === VERSION && Array.isArray(snapshot.machines) && !Number.isNaN(Date.parse(snapshot.written_at));
+  const isReadable = isObject(snapshot) && snapshot.version === VERSION && isTime(snapshot.written_at) && Array.isArray(snapshot.machines);
   if (!isReadable) throw new Error(`The machine snapshot is not in version ${VERSION}'s format.`);
+  const wrongAt = snapshot.machines.findIndex((machine) => !isMachine(machine));
+  if (wrongAt >= 0) throw new Error(`Machine ${wrongAt + 1} in the snapshot has a missing or wrong value.`);
   return snapshot;
+}
+
+export function parseHerdrNames(text) {
+  const names = JSON.parse(text);
+  const isReadable = isObject(names) && Object.values(names).every((name) => typeof name === "string");
+  if (!isReadable) throw new Error("The file of Herdr's machine names must map each machine's id to a name.");
+  return names;
 }
 
 const minutesSince = (time, now) => Math.max(1, Math.floor((now - Date.parse(time)) / MINUTE_MS));
@@ -111,11 +149,20 @@ function slotRows(machine, projectOf) {
 const rounded = (n) => Number(n.toFixed(1));
 
 function coresWords(cores) {
+  if (cores === null) return null;
   const shown = rounded(cores);
+  if (shown === 0) return "under 0.1 cores";
   return shown === 1 ? "1 core" : `${shown} cores`;
 }
 
-const memoryWords = (gb) => (gb == null ? null : `${gb >= 1 ? Math.round(gb) : rounded(gb)} GB`);
+// The memory column has no room for "under 0.1 GB".
+function memoryWords(gb) {
+  if (gb === null || rounded(gb) === 0) return null;
+  return `${gb >= 1 ? Math.round(gb) : rounded(gb)} GB`;
+}
+
+// A sum with an unknown part is unknown.
+const plus = (sum, value) => (sum === null || value == null ? null : sum + value);
 
 // Terminals of one project add up to one row.
 function topRows(machine, projectOf) {
@@ -123,15 +170,10 @@ function topRows(machine, projectOf) {
   (machine.top ?? []).forEach((entry, i) => {
     const project = entry.terminal ? projectOf(entry.terminal) : null;
     const key = project ? `project ${project}` : i;
-    const known = rows.get(key);
-    const isMemoryKnown = entry.memory_gb != null && known?.memory !== null;
-    rows.set(key, {
-      name: project ?? entry.name ?? "Unknown session",
-      cores: (known?.cores ?? 0) + entry.cores,
-      memory: isMemoryKnown ? (known?.memory ?? 0) + entry.memory_gb : null,
-    });
+    const { cores, memory } = rows.get(key) ?? { cores: 0, memory: 0 };
+    rows.set(key, { name: project ?? entry.name ?? "Unknown session", cores: plus(cores, entry.cores), memory: plus(memory, entry.memory_gb) });
   });
-  return [...rows.values()].sort((a, b) => b.cores - a.cores)
+  return [...rows.values()].sort((a, b) => (b.cores ?? -1) - (a.cores ?? -1))
     .map(({ name, cores, memory }) => ({ name, cores: coresWords(cores), memory: memoryWords(memory) }));
 }
 
