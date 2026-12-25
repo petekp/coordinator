@@ -23,6 +23,17 @@ def git(cwd: str, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def gh_default_repo(cwd: str) -> tuple[str | None, str | None]:
+    """What `gh repo set-default` saved in this checkout: the chosen remote, or the chosen repo's owner/name
+    when no remote points at it. Both are None when nothing is saved."""
+    saved = git(cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$") or ""
+    for line in saved.splitlines():
+        key, _, value = line.partition(" ")
+        remote = key.removeprefix("remote.").removesuffix(".gh-resolved")
+        return (remote, None) if value == "base" else (None, value)
+    return None, None
+
+
 def repo_of(cwd: str, cache: dict[str, tuple]) -> tuple[str | None, str | None, str | None, str | None]:
     """The repo's owner/name, the checked-out branch, the commit when no branch is
     checked out, and what stopped the lookup, for the Git checkout at cwd."""
@@ -35,9 +46,12 @@ def repo_of(cwd: str, cache: dict[str, tuple]) -> tuple[str | None, str | None, 
         else:
             remotes = (git(cwd, "remote") or "").split()
             remote = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
-            url = git(cwd, "remote", "get-url", remote) if remote else None
-            match = re.search(r"[:/]([^/:\s]+/[^/\s]+?)(?:\.git)?$", url or "")
-            slug = match.group(1) if match else None
+            default_remote, slug = gh_default_repo(cwd)
+            if not slug:
+                remote = default_remote or remote
+                url = git(cwd, "remote", "get-url", remote) if remote else None
+                match = re.search(r"[:/]([^/:\s]+/[^/\s]+?)(?:\.git)?$", url or "")
+                slug = match.group(1) if match else None
             if not slug:
                 problem = f"no remote with an owner/name URL: {cwd}"
             branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD")

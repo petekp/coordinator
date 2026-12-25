@@ -9,6 +9,7 @@ from pathlib import Path
 from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths, make_terminal
 
 add_script_paths()
+import fleet  # noqa: E402
 
 
 def issue(number: int, title: str, created: str) -> dict:
@@ -55,6 +56,16 @@ class TestUntrackedIssues(unittest.TestCase):
         for item in issue_args:
             args += ["--issues", item]
         return self.sb.run_script(COORD_SCRIPTS / "fleet_status.py", *args, env_extra=env_extra)
+
+    def test_gh_repo_set_default_chooses_the_repo_a_checkout_is_read_as(self):
+        git = ["git", "-C", str(self.app)]
+        subprocess.run([*git, "remote", "add", "fork", "git@github.com:me/app.git"], check=True)
+        self.assertEqual(fleet.repo_of(str(self.app), {})[0], "org/app")
+        for remote, saved, slug in (("fork", "base", "me/app"), ("origin", "me/other", "me/other")):
+            with self.subTest(remote=remote, saved=saved):
+                subprocess.run([*git, "config", f"remote.{remote}.gh-resolved", saved], check=True)
+                self.assertEqual(fleet.repo_of(str(self.app), {})[0], slug)
+                subprocess.run([*git, "config", "--unset", f"remote.{remote}.gh-resolved"], check=True)
 
     def test_lists_only_untracked_open_issues_of_owned_repos_oldest_first_with_age(self):
         self.notes([self.app], "- Fix #4 and https://github.com/org/app/issues/6\n", adjacent=self.lib)

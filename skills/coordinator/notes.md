@@ -109,6 +109,11 @@ The second file, `search-later.md`:
 - 03-13: the results page shows the query time, #208 (4e1f9a2).
 ```
 
+For a checkout that Boundary names, the scripts read the GitHub repo of its
+`origin` remote. When `origin` is another project's repo, such as the one you
+forked, run `gh repo set-default <owner>/<name>` in the checkout to choose the
+repo they read issues and pull requests from.
+
 A new domain starts with both files: the notes file with its four sections,
 and the second file with `## Later` and `## Done`, each empty.
 
