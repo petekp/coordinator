@@ -41,8 +41,10 @@ for the group (`meta` if you give none).
   inbox names it. Its line for a finished delegate counts the questions,
   filed issues and findings in the delegate's report.
 - The cap check keeps at most three delegates working at once.
-- Quiet delegates are ended after a day without a response, and resumed
-  with the same session when something arrives for them.
+- Delegates with unfinished work are ended after `idle_hours` without a
+  response, 24 by default, and resumed with the same session when something
+  arrives for them. The watcher wakes the coordinator once when delegates
+  pass that limit.
 - fleet-sweep removes finished worktrees, branches,
   tabs and stray processes. It refuses anything that would lose work and
   asks you about it.

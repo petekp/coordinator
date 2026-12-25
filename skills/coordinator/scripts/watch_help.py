@@ -79,6 +79,20 @@ Other events:
                                  with --domain: a workflow that printed
                                  main red passed again on the default branch.
                                  A cancelled or skipped run changes neither.
+  quiet <n> delegates without a response for <idle_hours> hours or more: <name> (<how long>, …), …
+                                 with --domain: delegates neither working nor
+                                 stopped on a dialog that passed the config's
+                                 idle_hours, 24 by default. One line names all
+                                 of them, with the jobs each still runs and
+                                 what its inbox or report holds to relay, then
+                                 each machine whose jobs could not be seen.
+                                 It prints once until the delegate responds
+                                 and goes quiet again, and once more when its
+                                 last job ends or the machine connects. A
+                                 resumed delegate counts from when it was
+                                 resumed. The settings are read again at each
+                                 check, every 3 minutes. Not printed for a
+                                 domain in keep_running.
   due <date> · <text>            with --domain: a list entry in the notes'
                                  Open or Later section carries due: <date>,
                                  and that date has come. An entry starts with -, *, +
@@ -128,7 +142,8 @@ They never end the watch on their own:
                                  you ended with delegate_end.py. Run the
                                  command to give it the work.
   rule · <text>                  a standing rule and its command: delegates
-                                 quiet for over a day, notes over a size
+                                 quiet for idle_hours (24 by default) that
+                                 could be ended now, notes over a size
                                  limit or with a stray copy, Later items that
                                  --resume hides (at most weekly), and an update
                                  to these skills, checked at most daily. Follow
@@ -144,8 +159,9 @@ with status 2.
 `alive` is printed every 10 minutes while nothing fires, so Claude Code
 sees output and sends no quiet-task check-in. It needs nothing.
 
-The state file keeps the last snapshot, held events, the last exit time and
-when the Later review line last printed, so a change made while the watch was not running fires once it is armed
+The state file keeps the last snapshot, held events, the last exit time,
+which quiet delegates were announced and when the Later review line last
+printed, so a change made while the watch was not running fires once it is armed
 again. The first run with a new state file records a snapshot and waits,
 apart from `due` lines, which print once whenever their date has come.
 A delegate that comes back after `gone` starts a new snapshot. It also

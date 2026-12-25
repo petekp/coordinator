@@ -13,10 +13,19 @@ def session_in_arguments(argv: list[str]) -> str:
     return ""
 
 
+def time_in(terminal: dict, field: str) -> dt.datetime | None:
+    """A time herdr-core gives in milliseconds, or None when it gave none."""
+    milliseconds = terminal.get(field)
+    return dt.datetime.fromtimestamp(milliseconds / 1000, dt.timezone.utc) if milliseconds else None
+
+
+def started_at(terminal: dict) -> dt.datetime | None:
+    return time_in(terminal, "created_ms")
+
+
 def status_since(terminal: dict) -> dt.datetime | None:
-    """When the terminal's status last changed, or None when herdr-core gave no time."""
-    changed_ms = terminal.get("status_ms")
-    return dt.datetime.fromtimestamp(changed_ms / 1000, dt.timezone.utc) if changed_ms else None
+    """When the terminal's status last changed."""
+    return time_in(terminal, "status_ms")
 
 
 def label_count(labels: dict, key: str) -> int:

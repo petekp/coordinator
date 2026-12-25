@@ -1,6 +1,6 @@
 """
 Whether a delegate may be ended now, and what blocks it. delegate_end.py and
-the watcher's `rule ·` line about quiet delegates both ask here.
+the watcher's `quiet` and `rule ·` lines about quiet delegates ask here.
 
 A delegate's jobs are the live terminals it started, and the ones those
 started. Ending the delegate ends them, except one started to outlive it, whose
@@ -151,8 +151,7 @@ def unrelayed_by(herd: fleet.Fleet, domain: str, agent: dict, name: str, inbox_e
 
 
 def blocks_on(herd: fleet.Fleet, domain: str, agent: dict, name: str, seen: Look, since: dt.datetime | None,
-              now: dt.datetime) -> Blocks:
-    settings = config.effective_config(domain)
+              now: dt.datetime, settings: dict) -> Blocks:
     summary, lines = unrelayed_by(herd, domain, agent, name, inbox_enabled=settings["inbox"] != "off")
     return Blocks(
         quiet_since=since,
@@ -165,10 +164,19 @@ def blocks_on(herd: fleet.Fleet, domain: str, agent: dict, name: str, seen: Look
     )
 
 
-def quiet_delegates(herd: fleet.Fleet, domain: str, now: dt.datetime) -> list[tuple[dict, str, Blocks]]:
+def quiet_since_or_none(agent: dict, now: dt.datetime) -> dt.datetime | None:
+    try:
+        return fleet.quiet_since(agent, now)
+    except (OSError, ValueError):
+        return None
+
+
+def quiet_delegates(herd: fleet.Fleet, domain: str, now: dt.datetime,
+                    settings: dict | None = None) -> list[tuple[dict, str, Blocks]]:
     """The domain's delegates quiet for idle_hours or more, longest first, each with its name and what blocks ending
-    it. None for a domain in keep_running. One that is working or stopped on a dialog is left out."""
-    settings = config.effective_config(domain)
+    it. None for a domain in keep_running. Left out are one that is working or stopped on a dialog, and one whose
+    last response cannot be read. settings default to those read when the script started."""
+    settings = settings or config.effective_config(domain)
     if domain in set(settings["keep_running"]):
         return []
     idle_window = dt.timedelta(hours=settings["idle_hours"])
@@ -177,11 +185,11 @@ def quiet_delegates(herd: fleet.Fleet, domain: str, now: dt.datetime) -> list[tu
         agent = member["agent"]
         if agent["status"] == "blocked" or is_working(agent):
             continue
-        since = fleet.quiet_since(agent, now)
+        since = quiet_since_or_none(agent, now)
         if since is not None and now - since >= idle_window:
             quiet.append((since, agent.get("name") or agent["address"], member))
     if not quiet:
         return []
     seen = look()
-    return [(member, name, blocks_on(herd, domain, member["agent"], name, seen, since, now))
+    return [(member, name, blocks_on(herd, domain, member["agent"], name, seen, since, now, settings))
             for since, name, member in sorted(quiet, key=lambda row: row[:2])]
