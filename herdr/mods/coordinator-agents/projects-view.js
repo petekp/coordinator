@@ -8,6 +8,7 @@ import { agents, focused, panes, props, run, spaces, terminals, theme } from "he
 import { besideRow, besideTile, projectCard, waitingCard } from "./project-cards.js";
 import { emptyLine, emptyRow } from "./empty-spaces.js";
 import { IconMenu } from "./icon-menu.js";
+import { MachineStrip } from "./machine-strip.js";
 import { markElement } from "./project-marks.js";
 import { runJobs, startJobs } from "./project-jobs.js";
 import { OtherMachines, isOnAwayMachine } from "./project-machines.js";
@@ -59,6 +60,7 @@ class ProjectsList {
   constructor(view, cx) {
     this.view = view;
     this.machines = new OtherMachines(cx);
+    this.machineStrip = new MachineStrip(cx);
     this.drag = new RowDrag(this);
     programsOn(null);
     this.scroll = ScrollHandle.new();
@@ -181,6 +183,7 @@ class ProjectsList {
     if (moved && shownAt >= 0) this.scroll.scroll_to_item(shownAt);
     if (keptAt >= 0) this.scroll.scroll_to_item(keptAt);
     this.keepInView = null;
+    const machineStrip = this.machineStrip.render(t, every, isRail);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
       .child(this.header(t, isRail))
       .child(div().relative().flex_1().min_h(0)
@@ -190,6 +193,7 @@ class ProjectsList {
           .on_size_change((_size, cx) => cx.notify())
           .children(items))
         .when(this.hasMoreBelow(), (el) => el.child(this.fade(t))))
+      .when(Boolean(machineStrip), (el) => el.child(machineStrip))
       .when(isRail, (el) => el.child(this.widen(t)));
   }
 

@@ -132,6 +132,49 @@ layout, and shows a dot when one exists. Clicking the dot gives you a
 line to paste to your agent, which updates the files you haven't edited and
 asks about the rest. The agent asks at install whether to keep the check.
 
+### Show your machines under the projects list
+
+The `coordinator-agents` mod can also draw the sidebar as a list of
+projects, as `herdr/layouts/projects.json` does. That list can end with one
+row per machine, such as "Studio: Busy". A click opens the machine's details.
+
+The mod reads the rows from `~/.local/state/machine-glance/snapshot.json`,
+which a program of yours writes about once a minute. Without the file there
+are no rows. Write a new file and rename it into place, so that the mod never
+reads half of it.
+
+```json
+{
+  "version": 1,
+  "written_at": "2026-03-04T15:41:07-08:00",
+  "machines": [{
+    "id": "studio", "name": "Studio", "reach": "ok",
+    "read_at": "2026-03-04T15:41:02-08:00",
+    "busy": true, "cores": 16, "cpu_percent": 42,
+    "memory_pressure": "normal", "disk_available_gb": 85,
+    "power": { "source": "battery", "percent": 78, "charging": false },
+    "problems": [{ "kind": "battery", "text": "On battery, 78%" }],
+    "slots": [{ "kind": "vm", "total": 2, "free": 1,
+      "holders": [{ "terminal": "studio/t1a2", "label": "Test run" }] }],
+    "top": [{ "terminal": "studio/t1a2", "cores": 1.9, "memory_gb": 8.1 },
+      { "name": "Browser", "cores": 0.6, "memory_gb": 7.6 }]
+  }]
+}
+```
+
+- `reach` is `ok`, `no_answer` or `away`. `memory_pressure` is `normal`,
+  `warning` or `critical`. A slot's `kind` is `vm`, `chrome`, `gpu` or
+  `xcodebuild`.
+- The row shows the first of `problems`, whose `kind` is `battery`, `disk`,
+  `memory_pressure` or a word of your own.
+- Write `null` for a value that could not be read. The details leave it out.
+- Once `written_at` is over 5 minutes old, every row says how old it is.
+
+The details name a terminal by its project. If your snapshot and Herdr name a
+machine differently, add `~/.config/herdr-app/machine-glance.json`. It gives
+Herdr's name for each `id`, and `""` for the computer itself, as in
+`{ "studio": "", "laptop": "travel" }`.
+
 ## Configure
 
 Every setting has a default, so you can skip this at first. To customize
