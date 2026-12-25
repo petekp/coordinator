@@ -26,6 +26,7 @@ const FOLDS = "projects.folds";
 const CARD_CLOSE_MS = 300;
 const LIST_PADDING = 8;
 const FADE_HEIGHT = 28;
+const LIST_END_SPACE = FADE_HEIGHT + 12;
 
 const MENUS = { icon: IconMenu, session: SessionMenu, project: ProjectMenu, row: RowMenu };
 
@@ -187,7 +188,7 @@ class ProjectsList {
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(14)
       .child(this.header(t, isRail))
       .child(div().relative().flex_1().min_h(0)
-        .child(v_flex().id("projects-list").size_full().px(LIST_PADDING).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+        .child(v_flex().id("projects-list").size_full().px(LIST_PADDING).pb(LIST_END_SPACE).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
           .on_scroll_wheel((_e, cx) => cx.notify())
           .on_mouse_up("left", (_e, cx) => { this.drag.clear(); cx.notify(); })
           .on_size_change((_size, cx) => cx.notify())
@@ -198,7 +199,7 @@ class ProjectsList {
   }
 
   hasMoreBelow() {
-    return this.scroll.viewport_size().height - this.scroll.offset().y < this.scroll.content_size().height - 1;
+    return this.scroll.offset().y + this.scroll.viewport_size().height < this.scroll.content_size().height - 1;
   }
 
   fade(t) {
