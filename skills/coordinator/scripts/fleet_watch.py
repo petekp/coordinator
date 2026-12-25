@@ -228,7 +228,7 @@ def main():
             if parent_shell_gone():
                 return end("parent gone")
 
-            agents = live_agents(missing.read_after(changed_at)) if fleet_shown else None
+            agents = live_agents(missing.read_after(changed_at, clock)) if fleet_shown else None
             members = None
             if args.domain and (agents is not None or not fleet_shown):
                 members, backlog_failure = domain_member_names(agents or [], args.domain)

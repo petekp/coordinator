@@ -60,8 +60,10 @@ class TestUntrackedIssues(unittest.TestCase):
     def test_gh_repo_set_default_chooses_the_repo_a_checkout_is_read_as(self):
         git = ["git", "-C", str(self.app)]
         subprocess.run([*git, "remote", "add", "fork", "git@github.com:me/app.git"], check=True)
+        subprocess.run([*git, "remote", "add", "upstream", "git@github.com:them/app.git"], check=True)
         self.assertEqual(fleet.repo_of(str(self.app), {})[0], "org/app")
-        for remote, saved, slug in (("fork", "base", "me/app"), ("origin", "me/other", "me/other")):
+        for remote, saved, slug in (("fork", "base", "me/app"), ("origin", "me/other", "me/other"),
+                                    ("upstream", "base", "org/app"), ("removed", "base", "org/app")):
             with self.subTest(remote=remote, saved=saved):
                 subprocess.run([*git, "config", f"remote.{remote}.gh-resolved", saved], check=True)
                 self.assertEqual(fleet.repo_of(str(self.app), {})[0], slug)

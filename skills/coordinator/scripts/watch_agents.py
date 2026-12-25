@@ -273,10 +273,15 @@ class MissingDelegates:
 
     def __init__(self):
         self.since = {}
+        self.due = set()
 
-    def read_after(self, changed_at):
-        """The time a reading must be newer than, so that the second one does not repeat the first."""
-        return max([changed_at, *self.since.values()])
+    def read_after(self, changed_at, clock):
+        """The time the next reading must be newer than. Names whose wait is over are due: the reading must
+        have been taken after that wait, and only it can confirm them."""
+        self.due = {name for name, since in self.since.items()
+                    if clock.awake_seconds_since(since) >= GONE_CONFIRM_SECONDS}
+        return max([changed_at, *(since + (GONE_CONFIRM_SECONDS if name in self.due else 0)
+                                  for name, since in self.since.items())])
 
     def hold(self, seen, now_agents, clock):
         """Take out of now_agents each delegate not yet confirmed gone. Returns when each one this reading
@@ -288,7 +293,7 @@ class MissingDelegates:
             lost = bool(seen.get(name, {}).get("present")) and not now["present"] and not now["ended"]
             if not lost:
                 self.since.pop(name, None)
-            elif name in self.since and clock.awake_seconds_since(self.since[name]) >= GONE_CONFIRM_SECONDS:
+            elif name in self.due:
                 confirmed.append(self.since.pop(name))
             else:
                 self.since.setdefault(name, clock.read())

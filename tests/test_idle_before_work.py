@@ -136,6 +136,54 @@ print(now[0] - first_missed[0])
 """
 
 
+WATCH_THROUGH_THE_SHARED_SNAPSHOT = """
+import sys, time, fleet, fleet_watch
+from unittest import mock
+
+START = 1_800_000_000.0
+now = [START]
+NAMES = {"t2": "d1", "t3": "d2"}
+
+def listed():
+    at = now[0] - START
+    lost = {"d1"} if 10 <= at < 10.6 else {"d2"} if at >= 30 else set()
+    return [{"address": address, "agent": "claude-code", "status": "working", "turn": 1}
+            for address, name in [("t1", None), *NAMES.items()] if name not in lost]
+
+def terminal(address):
+    labels = {"fleet.role": "coordinator", "fleet.domain": "demo"} if address == "t1" else {}
+    return {"address": address, "name": NAMES.get(address), "cwd": FOLDER, "labels": labels, "turn": 1,
+            "status": {"state": "working"}, "foreground": {"argv": ["claude"]}}
+
+class Stream:
+    other_script_read = False
+    def __init__(self, *args, **kwargs):
+        pass
+    def wait(self, timeout):
+        until = now[0] + timeout
+        if not self.other_script_read and until >= START + 10.3:
+            now[0] = START + 10.3
+            fleet.load_agents(fresh_after=START + 10.2)
+            self.other_script_read = True
+        now[0] = until
+        if now[0] > START + 120:
+            raise SystemExit("still watching")
+        return False
+    def close(self):
+        pass
+
+argv = ["fleet_watch.py", "--state", FOLDER + "/watch.json", "--agent", "d1", "--agent", "d2", "--owner", "t1"]
+with mock.patch.object(sys, "argv", argv), \\
+     mock.patch.object(time, "time", lambda: now[0]), \\
+     mock.patch.object(time, "monotonic", lambda: now[0]), \\
+     mock.patch.object(fleet, "listed_terminals", listed), \\
+     mock.patch.object(fleet, "terminal_or_none", terminal), \\
+     mock.patch.object(fleet_watch, "HcEventStream", Stream), \\
+     mock.patch.object(fleet_watch, "print_rules"):
+    fleet_watch.main()
+"""
+
+
 class TestGoneNeedsASecondReading(unittest.TestCase):
     def test_a_delegate_one_reading_lacks_keeps_its_state_and_only_one_still_missing_is_gone(self):
         sandbox = Sandbox({"github": "off", "inbox": "off"})
@@ -146,6 +194,14 @@ class TestGoneNeedsASecondReading(unittest.TestCase):
         *lines, seconds_to_exit = watch.stdout.splitlines()
         self.assertEqual(sorted(lines), ["gone d2", "settled d1 done"])
         self.assertLessEqual(float(seconds_to_exit), 16)
+
+    def test_a_snapshot_saved_during_the_wait_is_not_the_second_reading(self):
+        sandbox = Sandbox({"github": "off", "inbox": "off"})
+        self.addCleanup(sandbox.cleanup)
+        sandbox.write_stub("hc", "exit 0\n")
+        watch = sandbox.run_python(f"FOLDER = {str(sandbox.root)!r}\n{WATCH_THROUGH_THE_SHARED_SNAPSHOT}")
+        self.assertEqual(watch.returncode, 0, watch.stdout + watch.stderr)
+        self.assertEqual(watch.stdout.splitlines(), ["gone d2"])
 
 
 if __name__ == "__main__":

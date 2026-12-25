@@ -112,7 +112,10 @@ The second file, `search-later.md`:
 For a checkout that Boundary names, the scripts read the GitHub repo of its
 `origin` remote. When `origin` is another project's repo, such as the one you
 forked, run `gh repo set-default <owner>/<name>` in the checkout to choose the
-repo they read issues and pull requests from.
+repo they read issues and pull requests from. A default set to the `upstream`
+remote is not followed when the checkout also has `origin`, because
+`gh repo clone` and `gh repo fork --clone` save that default for a fork
+themselves.
 
 A new domain starts with both files: the notes file with its four sections,
 and the second file with `## Later` and `## Done`, each empty.
