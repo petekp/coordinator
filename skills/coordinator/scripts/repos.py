@@ -23,6 +23,25 @@ def git(cwd: str, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def gh_default_repo(cwd: str, remotes: list[str]) -> tuple[str | None, str | None]:
+    """What `gh repo set-default` saved in this checkout: the chosen remote, or the chosen repo's owner/name
+    when no remote points at it. Both are None when nothing usable is saved.
+
+    `gh repo clone` of a fork and `gh repo fork --clone` save `base` on `upstream` themselves, so beside an
+    `origin` it does not show that anyone chose that repo.
+    """
+    saved = git(cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$") or ""
+    for line in saved.splitlines():
+        key, _, value = line.partition(" ")
+        remote = key.removeprefix("remote.").removesuffix(".gh-resolved")
+        saved_by_gh_for_a_fork = value == "base" and remote == "upstream" and "origin" in remotes
+        remote_is_left_over = git(cwd, "config", "--get", f"remote.{remote}.url") is None
+        if saved_by_gh_for_a_fork or remote_is_left_over:
+            continue
+        return (remote, None) if value == "base" else (None, value)
+    return None, None
+
+
 def repo_of(cwd: str, cache: dict[str, tuple]) -> tuple[str | None, str | None, str | None, str | None]:
     """The repo's owner/name, the checked-out branch, the commit when no branch is
     checked out, and what stopped the lookup, for the Git checkout at cwd."""
@@ -35,9 +54,12 @@ def repo_of(cwd: str, cache: dict[str, tuple]) -> tuple[str | None, str | None, 
         else:
             remotes = (git(cwd, "remote") or "").split()
             remote = "origin" if "origin" in remotes else (remotes[0] if remotes else None)
-            url = git(cwd, "remote", "get-url", remote) if remote else None
-            match = re.search(r"[:/]([^/:\s]+/[^/\s]+?)(?:\.git)?$", url or "")
-            slug = match.group(1) if match else None
+            default_remote, slug = gh_default_repo(cwd, remotes)
+            if not slug:
+                remote = default_remote or remote
+                url = git(cwd, "remote", "get-url", remote) if remote else None
+                match = re.search(r"[:/]([^/:\s]+/[^/\s]+?)(?:\.git)?$", url or "")
+                slug = match.group(1) if match else None
             if not slug:
                 problem = f"no remote with an owner/name URL: {cwd}"
             branch = git(cwd, "rev-parse", "--abbrev-ref", "HEAD")

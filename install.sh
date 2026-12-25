@@ -1,6 +1,6 @@
 #!/bin/sh
-# Links the coordinator, coordinator-setup and fleet-sweep skills into
-# ~/.claude/skills and ~/.agents/skills, then checks what they need.
+# Links the coordinator, coordinator-setup, fleet-sweep and meta-coordinator
+# skills into ~/.claude/skills and ~/.agents/skills, then checks what they need.
 #
 #   ./install.sh            link all skills
 #   ./install.sh --remove   remove the links this script made

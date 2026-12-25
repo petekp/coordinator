@@ -28,7 +28,8 @@ together. Other events wait until 10 minutes after the last exit.
 Urgent events:
 
   ask <agent> <count> · <text>   its inbox holds more questions and tasks for the user
-  gone <agent>                   no live terminal runs it any more
+  gone <agent>                   no live terminal runs it any more, in two
+                                 readings at least 5 seconds apart
   unknown <agent>                its terminal has reported no status for 5 minutes
                                  with the Mac awake. A delegate that has not
                                  worked yet while its agent runs, as during its

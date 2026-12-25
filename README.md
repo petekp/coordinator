@@ -9,9 +9,15 @@ It watches those sessions, relays their questions to you, checks their
 work, and cleans up when a task lands. You talk to one session, and up to
 three others work in parallel.
 
-It is a pair of skills for [Claude Code](https://claude.com/claude-code),
+It is a set of four skills for [Claude Code](https://claude.com/claude-code),
 with Python scripts that drive [Herdr](https://herdr.dev). Herdr runs each
 agent in a terminal that stays alive and shows them all in one app.
+`/coordinator` runs one domain, and `fleet-sweep` cleans up after it.
+`/coordinator-setup` checks your computer and changes your settings.
+`/meta-coordinator` supervises several coordinators from one session: it
+reports on each domain and leaves the code to them. Start one by running
+`/meta-coordinator <portfolio>` in Claude Code, where `<portfolio>` is a name
+for the group (`meta` if you give none).
 
 ## How it works
 
@@ -37,7 +43,7 @@ agent in a terminal that stays alive and shows them all in one app.
 - The cap check keeps at most three delegates working at once.
 - Quiet delegates are ended after a day without a response, and resumed
   with the same session when something arrives for them.
-- fleet-sweep, the second skill, removes finished worktrees, branches,
+- fleet-sweep removes finished worktrees, branches,
   tabs and stray processes. It refuses anything that would lose work and
   asks you about it.
 

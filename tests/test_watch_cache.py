@@ -74,6 +74,25 @@ class TestWatchCache(unittest.TestCase):
                 fleet.load_agents(fresh_after=past_lock)
                 self.assertEqual(gets, ["t1", "t2", "t3"])
 
+    def test_a_reading_of_another_hc_server_never_replaces_the_shared_terminals(self):
+        def listed():
+            if os.environ["XDG_STATE_HOME"] == "another-server":
+                return []
+            return [{"address": "t1", "agent": "claude-code", "status": "done"}]
+
+        def addresses(state_home, fresh_after):
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_home}):
+                return [a["address"] for a in fleet.load_agents(fresh_after=fresh_after)]
+
+        with mock.patch.object(fleet, "STATE_DIR", self.sb.state_dir), \
+                mock.patch.object(fleet, "listed_terminals", side_effect=listed), \
+                mock.patch.object(fleet, "terminal_or_none",
+                                  side_effect=lambda addr: {"address": addr, "foreground": {"argv": ["claude"]}}):
+            changed_at = time.time() - 1
+            self.assertEqual(addresses("this-server", changed_at), ["t1"])
+            self.assertEqual(addresses("another-server", time.time()), [])
+            self.assertEqual(addresses("this-server", changed_at), ["t1"])
+
     def test_shared_pr_cache_reuses_within_ttl_and_refreshes_after(self):
         calls = 0
 
