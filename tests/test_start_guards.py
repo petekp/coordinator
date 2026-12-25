@@ -2,76 +2,21 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import time
 import unittest
 import uuid
 
-from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths, make_terminal
+from tests.helpers import COORD_SCRIPTS, POINTS, add_script_paths, make_terminal
 from tests.screens import CODEX_HOOKS_SCREEN, CLAUDE_CODE_TRUST_SCREEN, CODEX_WORKING_SCREEN
+from tests.start_case import LISTED_COORDINATOR, StartCase
 
 add_script_paths()
 import brief_additions  # noqa: E402
 import delegate_start  # noqa: E402
 import fleet  # noqa: E402
 
-LISTED_COORDINATOR = {"address": "t1", "agent": "claude-code", "status": "done"}
 
-
-def git(*args: str) -> None:
-    subprocess.run(["git", *args], check=True, capture_output=True)
-
-
-class TestStartGuards(unittest.TestCase):
-    def setUp(self):
-        self.sb = Sandbox()
-        self.sb.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Standing yes\n\n## Open\n\n## Done\n")
-        self.brief = self.sb.root / "BRIEF.md"
-        self.brief.write_text("# Brief\n")
-        self.calls = self.sb.root / "hc_calls.log"
-        self.screen = self.sb.root / "screen.txt"
-
-    def tearDown(self):
-        self.sb.cleanup()
-
-    def make_repo(self):
-        repo = self.sb.root / "repo"
-        git("init", "-q", "-b", "main", str(repo))
-        git("-C", str(repo), "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init")
-        worktree = self.sb.root / "worktrees" / "repo" / "task"
-        git("-C", str(repo), "worktree", "add", "-q", "-b", "task", str(worktree))
-        return repo, worktree
-
-    def start(self, cwd, *flags: str, listed_delegate: dict, delegate: dict, screen: str = "",
-              name: str = "d1"):
-        """Run delegate_start.py <name> against a fake hc whose new terminal t2 is listed as listed_delegate and got as
-        delegate, and whose `hc read` prints screen. Every hc call is logged to self.calls."""
-        self.screen.write_text(screen)
-        spawned = self.sb.root / "spawned"
-        if spawned.exists():
-            spawned.unlink()
-        before = json.dumps({"terminals": [LISTED_COORDINATOR]})
-        after = json.dumps({"terminals": [LISTED_COORDINATOR, listed_delegate]})
-        coordinator = json.dumps(make_terminal("t1", None, "demo", "done", role="coordinator"))
-        self.sb.write_stub("hc", f"""echo "$@" >> "{self.calls}"
-case "$1" in
-  ls) if [ -f "{spawned}" ]; then echo '{after}'; else echo '{before}'; fi ;;
-  get) if [ "$2" = "t1" ]; then echo '{coordinator}'; else echo '{json.dumps(delegate)}'; fi ;;
-  run) touch "{spawned}"; echo '{{"address":"t2"}}' ;;
-  read) cat "{self.screen}" ;;
-esac
-""")
-        return self.sb.run_script(COORD_SCRIPTS / "delegate_start.py", name, "--task", "t", "--cwd", str(cwd),
-                                  "--brief", str(self.brief), *flags, env_extra={"HC_TERMINAL_ID": "t1"})
-
-    def start_claude(self, cwd, *flags: str):
-        return self.start(cwd, "--model", "sonnet", *flags,
-                          listed_delegate={"address": "t2", "agent": "claude-code", "status": "working"},
-                          delegate=make_terminal("t2", "d1", "demo", "working"))
-
-    def hc_run_line(self) -> str:
-        return next(line for line in self.calls.read_text().splitlines() if line.startswith("run "))
-
+class TestStartGuards(StartCase):
     def test_a_start_after_its_own_allowed_check_uses_the_slot_that_check_held(self):
         self.sb.write_backlog("other", "# other\n\n## Boundary\nOwns.\n\n## Open\n")
         settings = json.loads(self.sb.config_path.read_text())
@@ -190,7 +135,7 @@ esac
     def test_a_codex_waiting_screen_is_reported_with_its_tab_and_never_answered(self):
         work = self.sb.root / "wt"
         work.mkdir()
-        self.brief.write_text(f"# Brief\n\nThe screen reads:\n{CODEX_HOOKS_SCREEN}")
+        self.brief.write_text(f"# Brief\n\n{POINTS}The screen reads:\n{CODEX_HOOKS_SCREEN}")
         waiting = dict(make_terminal("t2", "d1", "demo", "working"), state="live", status=None, exit_code=None,
                        foreground={"pid": 1001, "argv": ["/opt/codex/bin/codex", "--no-daemon"]})
         started = self.start(work, "--agent", "codex",
@@ -264,19 +209,6 @@ esac
                                      env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         self.assertIn("`codex resume` and pick its session from the list", refused.stdout + refused.stderr)
-
-    def test_the_shell_commands_line_goes_before_the_report_heading_once(self):
-        line = brief_additions.SHELL_COMMANDS_LINE
-        with_report = self.sb.root / "with-report.md"
-        with_report.write_text("# Brief\n\n## Goal\n\nShip it.\n\n## Report\n\nWrite REPORT.md.\n")
-        self.assertTrue(brief_additions.add_shell_commands_line(str(with_report)))
-        self.assertFalse(brief_additions.add_shell_commands_line(str(with_report)))
-        self.assertEqual(with_report.read_text(),
-                         f"# Brief\n\n## Goal\n\nShip it.\n\n{line}\n\n## Report\n\nWrite REPORT.md.\n")
-        open_fence = self.sb.root / "open-fence.md"
-        open_fence.write_text("# Brief\n\n```sh\nmake check")
-        self.assertTrue(brief_additions.add_shell_commands_line(str(open_fence)))
-        self.assertEqual(open_fence.read_text(), f"# Brief\n\n```sh\nmake check\n```\n\n{line}\n")
 
 
 if __name__ == "__main__":

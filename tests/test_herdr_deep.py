@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths, make_terminal
+from tests.helpers import COORD_SCRIPTS, POINTS, Sandbox, add_script_paths, make_terminal
 
 add_script_paths()
 import assignments  # noqa: E402
@@ -220,7 +220,7 @@ class TestRestartRegroupingAndParentLabel(unittest.TestCase):
         work = self.sb.root / "wt"
         work.mkdir()
         brief = self.sb.root / "BRIEF.md"
-        brief.write_text("# Brief\n\n## Report\n\n- `## Questions for the user`\n- `## Issues filed`\n- `## Findings`\n")
+        brief.write_text(f"# Brief\n\n{POINTS}## Report\n\n- `## Questions for the user`\n- `## Issues filed`\n- `## Findings`\n")
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         spawned = make_terminal("t2", "d1", "demo", "working")
         run_log = self.sb.root / "hc_run.log"

@@ -185,7 +185,8 @@ the tab and do not send again.
   its top item when it holds one, otherwise what the session is doing. `fleet_status.py` joins your
   delegates to their pull requests and inbox items. Sweep at Start, after
   compaction or a restart, and when the watcher fires.
-- A settled delegate: read its `REPORT.md` and its inbox labels first. A
+- A settled delegate: read its `REPORT.md` first, starting with what it says
+  of each point, then its inbox labels. A
   `report` line counts the entries under the report's "Questions for the
   user", "Issues filed" and "Findings" headings, as in
   `report <name> <path> · 2 questions, 1 issue, 3 findings`. A report
