@@ -7,7 +7,6 @@ import shutil
 import signal
 import sys
 import time
-from functools import partial
 
 AGENT_POLL_SECONDS = 5
 PR_POLL_SECONDS = 90
@@ -31,19 +30,16 @@ from mac_clock import MacClock  # noqa: E402
 from slot_watch import SlotWatch  # noqa: E402
 from update_check import update_line  # noqa: E402
 from waiting_label import declare_waiting  # noqa: E402
-from watch_cache import (StateSaver, failures_carried_over, github_blind_line, merge_failures,  # noqa: E402
-                         load_json as load, pr_poll_delay, prune_state)
-from watch_default_branch import default_branch_lines  # noqa: E402
+from watch_cache import StateSaver, load_json as load, prune_state  # noqa: E402
 from watch_agents import MissingDelegates, agent_events, agent_snapshot, ended_delegates, was_ended  # noqa: E402
 import watch_help  # noqa: E402
-from watch_issues import domain_watch_sources, open_since, opened_lines  # noqa: E402
-from watch_domain import (adopt_earlier_pr, copy_to_same_pr, copy_to_same_terminal, domain_member_names,  # noqa: E402
-                          domain_pull_requests, given_terminals, named, slug_spec, under_watch_names,
-                          watched_agent_names, watched_pr_specs, written_before_domain)
+from watch_domain import (copy_to_same_terminal, domain_member_names, given_terminals, named,  # noqa: E402
+                          under_watch_names, watched_agent_names, written_before_domain)
 from watch_events import HcEventStream  # noqa: E402
+from watch_github import GithubWatch  # noqa: E402
 from watch_lock import take_state_lock  # noqa: E402
 from watch_parent import parent_shell_gone, started_with_trailing_ampersand, tell_owner_it_stopped  # noqa: E402
-from watch_prs import confirm_reviews, ended_lines, hold_unknown_conflict, pr_events, pr_snapshot  # noqa: E402
+from watch_prs import ended_lines  # noqa: E402
 from watch_rules import rule_lines  # noqa: E402
 
 
@@ -184,34 +180,24 @@ def main():
 
     saved = load(args.state) or {}
     agents_seen = saved.get("agents", {}) if saved.get("source") == STATE_SOURCE else {}
-    prs_seen = saved.get("prs", {})
     events = saved.get("pending", [])
     last_wake_at = saved.get("last_wake_at", 0)
-    domain_agents, domain_prs = set(), set()
-    if args.domain:
-        domain_agents = set(saved.get("watched_agents", []))
-        if not github_off:
-            domain_prs = {slug_spec(spec, prs_seen) for spec in saved.get("watched_prs", [])} - {None}
-            for spec in domain_prs:
-                adopt_earlier_pr(prs_seen, spec)
+    domain_agents = set(saved.get("watched_agents", [])) if args.domain else set()
     due_fired = saved.get("due_fired") if isinstance(saved.get("due_fired"), list) else []
-    issues_seen = saved.get("issues") if isinstance(saved.get("issues"), dict) else {}
     later_reviewed = saved.get("later_reviewed") if isinstance(saved.get("later_reviewed"), dict) else {}
-    default_branch_seen = saved.get("default_branch_runs") if isinstance(saved.get("default_branch_runs"), dict) else {}
     last_agents = None
     owner_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     started_at = time.time()
     agents_ok_at = started_at
     backlog_ok_at = started_at
-    github_failing_since = failures_carried_over(saved, started_at)
+    github = GithubWatch(saved, started_at, args.domain, args.pr, enabled=not github_off,
+                         inbox_enabled=inbox_enabled, new_prs_enabled=new_prs_enabled)
     clock = MacClock(saved.get("clock"))
     owner_missing_since = None
     name_missing_since = {name: None for name in args.agent if not agents_seen.get(name, {}).get("present")}
     missing = MissingDelegates()
     changed_at = started_at
     state_saver = StateSaver(args.state)
-    gh_failures = 0
-    last_open_numbers = {}
     next_pr_poll = 0
     next_alive_at = started_at + ALIVE_SECONDS
     first_event_at = None
@@ -220,16 +206,15 @@ def main():
     def watched_names():
         return list(dict.fromkeys(args.agent + sorted(domain_agents)))
 
-    def watched_specs():
-        return list(dict.fromkeys(args.pr + sorted(domain_prs)))
-
     def save_state(pending, force=False):
-        state_saver.save({"source": STATE_SOURCE, "agents": agents_seen, "prs": prs_seen, "pending": pending,
-                          "last_wake_at": last_wake_at, "clock": clock.reading(),
-                          "watched_agents": watched_names(), "watched_prs": watched_specs(),
-                          "due_fired": due_fired, "issues": issues_seen, "later_reviewed": later_reviewed,
-                          "default_branch_runs": default_branch_seen,
-                          "github_failing_since": github_failing_since, "slot_wake": bool(args.domain) and fleet_shown}, force=force)
+        state_saver.save({"source": STATE_SOURCE, "agents": agents_seen, "pending": pending,
+                          "last_wake_at": last_wake_at, "clock": clock.reading(), "watched_agents": watched_names(),
+                          "due_fired": due_fired, "later_reviewed": later_reviewed, **github.saved_fields(),
+                          "slot_wake": bool(args.domain) and fleet_shown}, force=force)
+
+    def prune():
+        prune_state(agents_seen, github.prs_seen, set(watched_names()), set(github.specs()), last_agents,
+                    github.open_numbers)
 
     def end(line):
         event_stream.close()
@@ -298,66 +283,15 @@ def main():
                     events += slot_watch.poll(agents)
 
             if time.time() >= next_pr_poll:
-                if github_off:
-                    specs = watched_specs()
-                    prune_state(agents_seen, prs_seen, set(watched_names()), set(specs), last_agents, last_open_numbers)
-                    next_pr_poll = time.time() + PR_POLL_SECONDS
-                    if args.domain:
-                        lines, due_fired = due_lines(args.domain, time.strftime("%Y-%m-%d"), due_fired)
-                        events += lines or []
-                else:
-                    searched = {}
-                    known_agents = last_agents if fleet_shown else []
-                    if args.domain and known_agents is not None:
-                        try:
-                            named_prs, open_numbers, search_failed, backlog_text = domain_pull_requests(args.domain, known_agents)
-                        except Exception:
-                            named_prs = None
-                        if named_prs is not None:
-                            last_open_numbers = open_numbers
-                            searched = {**{slug: None for slug in open_numbers}, **search_failed}
-                            for spec in named_prs | domain_prs:
-                                adopt_earlier_pr(prs_seen, spec)
-                            also_given = {slug_spec(spec, prs_seen) for spec in args.pr} - {None}
-                            domain_prs = watched_pr_specs(named_prs, domain_prs, open_numbers, search_failed, prs_seen,
-                                                          backlog_text) - also_given
-                    specs = watched_specs()
-                    for spec in specs:
-                        adopt_earlier_pr(prs_seen, spec)
-                    now_prs, failed = pr_snapshot(specs)
-                    failed = merge_failures({slug: why for slug, why in searched.items() if why}, failed)
-                    owned = []
-                    if args.domain and known_agents is not None:
-                        try:
-                            owned, backlog_text, inbox_text = domain_watch_sources(
-                                args.domain, known_agents, inbox_enabled=inbox_enabled
-                            )
-                        except Exception:
-                            owned = []
-                        else:
-                            lines, issues_seen, opened_failed = opened_lines(owned, issues_seen, time.time(),
-                                                                             partial(open_since, pulls=new_prs_enabled),
-                                                                             backlog_text, inbox_text)
-                            events += lines
-                            lines, default_branch_seen, default_branch_failed = default_branch_lines(
-                                owned, default_branch_seen)
-                            events += lines
-                            failed = merge_failures(default_branch_failed, opened_failed, failed)
-                    confirm_reviews(prs_seen, now_prs)
-                    hold_unknown_conflict(prs_seen, now_prs)
-                    events += pr_events(prs_seen, now_prs)
-                    prs_seen = merged(prs_seen, now_prs)
-                    copy_to_same_pr(prs_seen, now_prs)
-                    prune_state(agents_seen, prs_seen, set(watched_names()), set(specs), last_agents, last_open_numbers)
-                    gh_failures = gh_failures + 1 if failed else 0
-                    next_pr_poll = time.time() + pr_poll_delay(gh_failures, PR_POLL_SECONDS)
-                    if args.domain:
-                        lines, due_fired = due_lines(args.domain, time.strftime("%Y-%m-%d"), due_fired)
-                        events += lines or []
-                    for repo in dict.fromkeys([spec.rsplit("#", 1)[0] for spec in specs] + list(searched) + sorted(owned)):
-                        blind = github_blind_line(repo, failed.get(repo), github_failing_since, clock, BLIND_SECONDS)
-                        if blind:
-                            return end(blind)
+                events += github.poll(last_agents if fleet_shown else [])
+                prune()
+                next_pr_poll = time.time() + github.seconds_to_next_poll(PR_POLL_SECONDS)
+                if args.domain:
+                    lines, due_fired = due_lines(args.domain, time.strftime("%Y-%m-%d"), due_fired)
+                    events += lines or []
+                blind = github.blind_line(clock, BLIND_SECONDS)
+                if blind:
+                    return end(blind)
 
             save_state(events)
 
@@ -372,10 +306,10 @@ def main():
                 for line in events:
                     print(line, flush=True)
                 last_wake_at = now
-                prune_state(agents_seen, prs_seen, set(watched_names()), set(watched_specs()), last_agents, last_open_numbers)
+                prune()
                 save_state([], force=True)
                 try:
-                    for line in ended_lines(events, prs_seen, ended_delegates()):
+                    for line in ended_lines(events, github.prs_seen, ended_delegates()):
                         print(line, flush=True)
                 except Exception:
                     pass
