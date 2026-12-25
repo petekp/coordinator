@@ -237,8 +237,9 @@ A delegate whose task is unfinished and that has given no response for the
 config's `idle_hours`, 24 by default, is ended, and resumed when a review, an
 answer or a check result arrives for it. An idle session holds about half a
 gigabyte of memory, and its prompt cache expires long before a day passes.
-The limit is for unfinished work only. A delegate whose task is finished is
-cleaned up in the turn it finishes, and never waits for the limit.
+A resumed delegate counts as quiet from when it was resumed, until it
+responds. The limit is for unfinished work only. A delegate whose task is
+finished is cleaned up in the turn it finishes, and never waits for the limit.
 
 `<scripts>/delegate_end.py --list-idle` lists yours, each with the command
 that ends it. Run it at Start and when the watcher prints its `quiet` line, or
@@ -247,7 +248,7 @@ tab. The worktree, branch, item in Open, transcript and inbox items stay,
 and `fleet_status.py` lists the delegate as ended. The command refuses a
 delegate whose inbox holds questions, tasks or open findings, or whose
 `REPORT.md` lists entries under "Findings", and lists each. It also
-refuses a `REPORT.md` that cannot be read, and a delegate without
+refuses an inbox or a `REPORT.md` that cannot be read, and a delegate without
 `fleet.brief` that shares its folder when no report of its own is found.
 Relay each to
 the user, leave a note for the owner of a finding outside your domain, or

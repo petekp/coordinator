@@ -19,7 +19,7 @@ idle, and that task is one of its running jobs.
 idle_hours is a config key, 24 by default. How long a delegate has been quiet
 comes from its Claude Code transcript. A Codex delegate has none these scripts
 read, so for one that is settled it is the time herdr-core last saw its status
-change.
+change. A resumed delegate has been quiet at most since its terminal started.
 
 Ending refuses a delegate that is working, one stopped on a dialog, and one
 that is not yours. It also refuses for each of these, and lists all that apply:
@@ -33,7 +33,8 @@ that is not yours. It also refuses for each of these, and lists all that apply:
   a machine is not seen    jobs on a machine that `hc machine ls` does not
                            show as connected cannot be listed. Connect it, or
                            pass --allow-unseen
-  items in its inbox       questions, tasks and open findings
+  items in its inbox       questions, tasks and open findings, or an inbox that
+                           cannot be read
   findings in its report   list entries under "## Findings" in its REPORT.md,
                            the file the fleet watcher reads, or a REPORT.md
                            that cannot be read
@@ -129,7 +130,7 @@ def refusals(blocks: Blocks, agent: dict, name: str, settings: dict, now: dt.dat
                      else f"no model response found in {name}'s transcript")
             lines.append(f"{where}, so how long it has been quiet is unknown; pass --now to end it anyway")
         else:
-            lines.append(f"{name} responded {age(blocks.quiet_since, now)} ago, under "
+            lines.append(f"{name} last responded or was resumed {age(blocks.quiet_since, now)} ago, under "
                          f"{idle_phrase(settings['idle_hours'])}; pass --now to end it anyway")
     if blocks.running and not allowed.end_jobs:
         lines += [f"{name} still runs:", *(f"  {job}" for job in blocks.running),
@@ -197,7 +198,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, allowed: 
     agent, task = member["agent"], member["task"]
     name = agent.get("name") or fleet.session_of(agent)[:fleet.SHORT_SESSION_ID]
     refuse_mid_turn(agent, name)
-    since = fleet.quiet_since(agent, now)
+    since = end_check.quiet_since(agent, now)
     blocks = end_check.blocks_on(herd, domain, agent, name, end_check.look(), since, now, effective)
     refused = refusals(blocks, agent, name, effective, now, allowed)
     if refused:
@@ -264,7 +265,8 @@ def main() -> int:
     parser.add_argument("--resume", action="store_true", help="resume the ended delegate")
     parser.add_argument("--relayed", action="store_true",
                         help="its inbox's questions, tasks and findings, and its report's findings, are relayed or settled")
-    parser.add_argument("--now", action="store_true", help="end it though it responded within the last idle_hours")
+    parser.add_argument("--now", action="store_true",
+                        help="end it though it responded or was resumed within the last idle_hours")
     parser.add_argument("--end-jobs", action="store_true",
                         help="end it though a terminal or background task it started still runs, and end those with it")
     parser.add_argument("--allow-unseen", action="store_true",

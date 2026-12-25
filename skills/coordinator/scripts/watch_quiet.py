@@ -1,11 +1,11 @@
 """
 The watcher's one line about delegates that have not responded for the idle_hours setting.
 
-A thread checks every CHECK_SECONDS, so a slow transcript or `hc machine ls` holds back nothing else the watcher
-does, and a check that fails leaves the line out until the next one. The line is built when it is printed, and
-leaves out a delegate that started a turn after the check.
+A thread checks every CHECK_SECONDS. However long its reads of transcripts, inboxes, reports and `hc` take, the
+watcher's main loop does not wait for them, and a check that fails leaves the line out until the next one. The line
+is built when it is printed, and leaves out a delegate that started a turn after the check.
 
-A delegate is announced once for each quiet spell, which its session and the time of its last response name. One
+A delegate is announced once for each quiet spell, which its session and the time it went quiet name. One
 announced while a job ran or a machine could not be seen is announced once more when neither blocks its ending.
 """
 
@@ -57,17 +57,12 @@ def utc(seconds: float) -> dt.datetime:
 
 
 def check(domain: str, agents: list[dict], started_at: float) -> Check:
-    """The domain's quiet delegates, by the settings as they are now. A resumed delegate keeps its last response
-    from before it was ended, so its terminal must also have run for idle_hours."""
+    """The domain's quiet delegates, by the settings as they are now."""
     settings = config.effective_config(domain, base=config.load_config())
-    now = utc(started_at)
-    newest_terminal_start = now - dt.timedelta(hours=settings["idle_hours"])
-    delegates = []
-    for member, name, blocks in end_check.quiet_delegates(fleet.Fleet(agents=agents), domain, now, settings):
-        agent = member["agent"]
-        if agent["started_at"] is None or agent["started_at"] <= newest_terminal_start:
-            delegates.append(QuietDelegate(name, agent["address"], session_or_address(agent), agent["turn"], blocks))
-    return Check(started_at, settings["idle_hours"], delegates)
+    quiet = end_check.quiet_delegates(fleet.Fleet(agents=agents), domain, utc(started_at), settings)
+    return Check(started_at, settings["idle_hours"], [
+        QuietDelegate(name, member["agent"]["address"], session_or_address(member["agent"]), member["agent"]["turn"],
+                      blocks) for member, name, blocks in quiet])
 
 
 def still_quiet(delegate: QuietDelegate, agents: list[dict]) -> bool:

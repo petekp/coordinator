@@ -65,7 +65,7 @@ def terminals():
     for name, d in delegates.items():
         yield {"address": d["address"], "name": name, "cwd": str(FOLDER / name), "turn": d["turn"], "parent": "t1",
                "status": {"state": d["status"]}, "records": d["records"], "created_ms": d["created"] * 1000,
-               "labels": {"fleet.domain": "demo", "fleet.task": name, "fleet.session": "s-" + name},
+               "labels": {"fleet.domain": "demo", "fleet.task": name, "fleet.session": d.get("session", "s-" + name)},
                "foreground": {"argv": ["claude"]}}
 
 class StillWatching(BaseException):
@@ -94,15 +94,17 @@ def last_response_that_hangs(session, at=None):
     never.waited_on = True
     never.wait()
 
-def watch(for_seconds):
+def watch(for_seconds, *armed_with):
     Stream.stop_at = now[0] + for_seconds
     out = io.StringIO()
-    argv = ["fleet_watch.py", "--domain", "demo", "--owner", "t1"]
+    argv = ["fleet_watch.py", "--owner", "t1", *(armed_with or ("--domain", "demo"))]
     with mock.patch.object(sys, "argv", argv), \\
          mock.patch.object(time, "time", lambda: now[0]), \\
          mock.patch.object(time, "monotonic", lambda: now[0]), \\
          mock.patch.object(fleet_watch, "live_agents", lambda changed_at: [fleet.as_agent(t) for t in terminals()]), \\
          mock.patch.object(fleet, "listed_terminals", lambda: [*terminals(), *jobs]), \\
+         mock.patch.object(fleet, "terminal_or_none", lambda address: next(
+             (t for t in terminals() if t["address"] == address), None)), \
          mock.patch.object(fleet_watch, "take_state_lock", lambda path: None), \\
          mock.patch.object(fleet_watch, "HcEventStream", Stream), \\
          mock.patch.object(fleet_watch, "print_rules"), \\
@@ -118,15 +120,16 @@ machines(m2="connected")
 
 
 class TestQuietReminder(unittest.TestCase):
-    def watch(self, scenario: str, hc: str = 'cat "$(dirname "$0")/../machines.json"\n') -> list[list[str]]:
-        sandbox = Sandbox({"github": "off", "inbox": "off", "idle_hours": 4})
+    def watch(self, scenario: str, hc: str = 'cat "$(dirname "$0")/../machines.json"\n',
+              inbox: str = "off") -> list[list[str]]:
+        sandbox = Sandbox({"github": "off", "inbox": inbox, "idle_hours": 4})
         self.addCleanup(sandbox.cleanup)
         sandbox.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Standing yes\n\n## Open\n\n## Done\n")
         sandbox.write_stub("hc", f": machine ls\n{hc}")
         run = sandbox.run_python(
             f"FOLDER = {str(sandbox.root)!r}\n{WATCH}\nruns = []\n{scenario}\n"
             "print(json.dumps(runs), flush=True)\nos._exit(0)\n", env_extra={"HOME": str(sandbox.root)})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual((run.returncode, run.stderr), (0, ""), run.stdout)
         return json.loads(run.stdout.splitlines()[-1])
 
     def assert_one_quiet_line(self, lines: list[str], *expected: str) -> None:
@@ -158,18 +161,18 @@ runs.append(watch(5 * MINUTE)[1:] + watch(2 * HOUR))
         self.assert_one_quiet_line(first, "d1 (5h)")
         self.assert_one_quiet_line(second, "1 hour or more: d1 (1h)")
 
-    def test_resuming_alone_announces_nothing(self):
-        never_announced, control, announced_before = self.watch("""
+    def test_a_resumed_delegate_counts_as_quiet_from_when_it_was_resumed(self):
+        just_resumed, an_hour_later, resumed_again, never_worked = self.watch("""
+settings(idle_hours=1)
 delegate("d1", 30 * HOUR, created=START - MINUTE)
-runs.append(watch(HOUR))
-delegate("d2", 30 * HOUR)
-runs.append(watch(HOUR))
-delegates["d2"].update(address="a-new", created=now[0])
-runs.append(watch(2 * HOUR))
+runs += [watch(50 * MINUTE), watch(HOUR)]
+delegates["d1"].update(address="a-new", created=now[0])
+runs += [watch(50 * MINUTE), watch(HOUR)]
 """)
-        self.assertEqual(never_announced, [])
-        self.assert_one_quiet_line(control, "quiet 1 delegate ", "d2 (30h)")
-        self.assertEqual(announced_before, [])
+        self.assertEqual(just_resumed, [])
+        self.assert_one_quiet_line(an_hour_later, "d1 (1h)")
+        self.assertEqual(resumed_again, [])
+        self.assert_one_quiet_line(never_worked, "d1 (1h)")
 
     def test_the_line_says_what_holds_when_it_prints_not_when_the_wake_was_first_due(self):
         first, second = self.watch("""
@@ -247,6 +250,45 @@ runs.append(watch(30 * MINUTE))
 """)
         self.assert_one_quiet_line(lines, "quiet 1 delegate ", "d2 (5h)")
 
+    def test_an_inbox_that_cannot_be_read_is_named_as_something_to_relay(self):
+        no_ledger, two_stores = self.watch("""
+store = FOLDER / ".claude" / "plugins" / "store"
+store.mkdir(parents=True)
+(store / "inbox_one-1.json").write_text(json.dumps({"s:s-d1": {"version": 1}}))
+delegate("d1", 5 * HOUR)
+delegate("d2", 5 * HOUR)
+runs.append(watch(30 * MINUTE))
+(store / "inbox_two-2.json").write_text("{}")
+delegate("d3", 5 * HOUR)
+runs.append(watch(30 * MINUTE))
+""", inbox="auto")
+        self.assert_one_quiet_line(no_ledger, "d1 (5h, its inbox cannot be read, to relay first)", "d2 (5h)")
+        self.assert_one_quiet_line(two_stores, "d3 (5h, its inbox cannot be read, to relay first)")
+
+    def test_a_check_that_fails_drops_what_the_one_before_it_found(self):
+        failing, working_again = self.watch("""
+delegate("d1", 5 * HOUR)
+delegate("d2", 1 * HOUR)
+config_file = Path(os.environ["COORDINATOR_CONFIG"])
+saved = config_file.read_text()
+after(MINUTE, lambda: config_file.write_text("not json"))
+after(3 * MINUTE + 10, lambda: works_for("d2", 5))
+runs.append(watch(30 * MINUTE))
+config_file.write_text(saved)
+runs.append(watch(30 * MINUTE))
+""")
+        self.assertEqual(failing, ["settled d2 done"])
+        self.assert_one_quiet_line(working_again, "d1 (5h)")
+
+    def test_a_watcher_armed_with_a_list_prints_no_quiet_line(self):
+        listed, by_domain = self.watch("""
+delegate("d1", 5 * HOUR)
+runs.append(watch(30 * MINUTE, "--agent", "d1", "--state", str(FOLDER / "list.json")))
+runs.append(watch(30 * MINUTE))
+""")
+        self.assertEqual(listed, [])
+        self.assert_one_quiet_line(by_domain, "d1 (")
+
     def test_a_transcript_read_that_hangs_holds_back_no_other_event(self):
         hung, answered = self.watch("""
 delegate("d1", 5 * HOUR)
@@ -264,13 +306,15 @@ runs.append(watch(30 * MINUTE))
         self.assertLess(seconds, 100)
         self.assert_one_quiet_line(answered, "d1 (5h)")
 
-    def test_another_event_carries_the_line_without_a_delegate_that_works_since_the_check(self):
+    def test_another_event_carries_the_line_without_a_delegate_that_changed_since_the_check(self):
         lines, = self.watch("""
 delegate("d1", 5 * HOUR)
 delegate("d2", 1 * HOUR)
 delegate("d3", 5 * HOUR)
+delegate("d4", 5 * HOUR)
 after(20, lambda: works_for("d2", 10))
 after(20, lambda: works_for("d3", HOUR))
+after(20, lambda: delegates["d4"].update(session="s-other"))
 runs.append(watch(30 * MINUTE))
 """)
         self.assertEqual(lines[0], "settled d2 done")

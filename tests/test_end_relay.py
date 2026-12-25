@@ -55,6 +55,12 @@ esac
         res = self.end_d1({"s:sess-d1": dict(one_saved, version=2)}, {"inbox.findings": "1"})
         self.assertIn("finding: 1 finding not saved by the inbox; its terminal shows 1", res.stdout)
 
+    def test_delegate_end_refuses_a_delegate_whose_inbox_cannot_be_read(self):
+        res = self.end_d1({"s:sess-d1": {"version": 1}})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("d1's inbox cannot be read", res.stdout)
+        self.assertIn("--relayed", res.stdout)
+
     def test_delegate_end_refuses_a_delegate_whose_report_lists_findings_until_relayed(self):
         work = self.sb.root / "wt"
         (work / ".scratch").mkdir(parents=True)

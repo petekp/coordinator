@@ -140,13 +140,24 @@ def report_holds(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> tupl
                      *(f"  finding: {finding}" for finding in findings)]
 
 
+def inbox_holds(agent: dict, name: str) -> tuple[str, list[str]]:
+    """What the delegate's inbox holds back from ending it, as report_holds gives it for the report."""
+    try:
+        items = inbox_state.inbox_items(agent)
+    except (CheckError, OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        return "its inbox cannot be read", [f"{name}'s inbox cannot be read, so its questions, tasks and findings are "
+                                            f"unknown: {type(error).__name__}: {error}"]
+    if not items:
+        return "", []
+    count = counted(sum(count for count, _ in items), "item")
+    return f"its inbox holds {count}", [f"{name}'s inbox holds {count}:", *(f"  {line}" for _, line in items)]
+
+
 def unrelayed_by(herd: fleet.Fleet, domain: str, agent: dict, name: str, inbox_enabled: bool) -> tuple[str, list[str]]:
     """What the delegate's inbox and report hold that the user has not been given, in a few words and in full."""
-    items = inbox_state.inbox_items(agent) if inbox_enabled else []
-    count = counted(sum(count for count, _ in items), "item")
+    inbox_summary, inbox_lines = inbox_holds(agent, name) if inbox_enabled else ("", [])
     report_summary, report_lines = report_holds(herd, domain, agent, name)
-    summary = " and ".join(part for part in (f"its inbox holds {count}" if items else "", report_summary) if part)
-    inbox_lines = [f"{name}'s inbox holds {count}:", *(f"  {line}" for _, line in items)] if items else []
+    summary = " and ".join(part for part in (inbox_summary, report_summary) if part)
     return summary, inbox_lines + report_lines
 
 
@@ -164,11 +175,14 @@ def blocks_on(herd: fleet.Fleet, domain: str, agent: dict, name: str, seen: Look
     )
 
 
-def quiet_since_or_none(agent: dict, now: dt.datetime) -> dt.datetime | None:
+def quiet_since(agent: dict, now: dt.datetime) -> dt.datetime | None:
+    """When the delegate last responded, or when its terminal started if that is later, since a resumed delegate
+    keeps its last response from before it was ended. None when no response is found or it cannot be read."""
     try:
-        return fleet.quiet_since(agent, now)
+        responded = fleet.quiet_since(agent, now)
     except (OSError, ValueError):
         return None
+    return max(responded, agent.get("started_at") or responded) if responded else None
 
 
 def quiet_delegates(herd: fleet.Fleet, domain: str, now: dt.datetime,
@@ -185,7 +199,7 @@ def quiet_delegates(herd: fleet.Fleet, domain: str, now: dt.datetime,
         agent = member["agent"]
         if agent["status"] == "blocked" or is_working(agent):
             continue
-        since = quiet_since_or_none(agent, now)
+        since = quiet_since(agent, now)
         if since is not None and now - since >= idle_window:
             quiet.append((since, agent.get("name") or agent["address"], member))
     if not quiet:
