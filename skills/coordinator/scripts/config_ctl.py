@@ -96,6 +96,7 @@ def detect_environment(config_path: Path) -> dict:
     tmux_info = _probe_tool("tmux", ("-V",))
     gh_info = _probe_tool("gh")
     herdr_app = _app_installed("herdr-app", "Herdr")
+    vignette = _app_installed("vignette", "Vignette")
 
     claude_agents_supported = bool(claude_info["installed"] and _check_exit_zero([claude_info["path"], "agents", "--help"]))
     gh_authenticated = bool(gh_info["installed"] and _check_exit_zero([gh_info["path"], "auth", "status"]))
@@ -122,6 +123,7 @@ def detect_environment(config_path: Path) -> dict:
             "hc": hc_info,
             "herdr_app": herdr_app,
             "tmux": tmux_info,
+            "vignette": vignette,
             "gh": {**gh_info, "authenticated": gh_authenticated},
         },
         "in_herdr_session": bool(os.environ.get("HC_TERMINAL_ID")),

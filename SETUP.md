@@ -18,6 +18,7 @@ exact command or click, and wait until they say it is done.
 | Herdr app | Shows every session, with delegates nested under their coordinator | yes to start delegates; without it a coordinator still reads its notes and status, and `fleet-sweep` works |
 | Inbox plugin | One pane for every question, task and finding across sessions | recommended |
 | Coordinator layout | Herdr layout with pinned coordinators first, inbox counts and colored agent tiles | optional; without it, tabs the scripts start keep the app's default names |
+| Vignette | A Mac screenshot app: agents show images, and you answer by drawing on them | optional, macOS 14 or later |
 
 After linking the skills with `install.sh`, run `/coordinator-setup` in Claude Code (or `python3 ~/src/coordinator/skills/coordinator/scripts/config_ctl.py --detect`) for guided configuration of `~/.config/coordinator/config.json` and `instructions.md`.
 
@@ -260,14 +261,40 @@ The files are copies, so `git pull` does not update them. When the top row
 says a newer version exists, follow "Updating" in `herdr/RECIPE.md`. It
 keeps the files they edited.
 
-## 6. Check it all
+## 6. Vignette (optional)
+
+On macOS 14 or later, ask whether they want it. It is a screenshot app with
+a plugin for Claude Code, Codex and Antigravity: the agent shows them an
+image, they draw on it and press Send. Nothing else here needs it. Skip when
+Vignette.app is in `/Applications` or `~/Applications`.
+
+If they do, ask them to download the disk image from
+https://github.com/petekp/vignette/releases/latest, drag Vignette to
+Applications and open it. Its setup asks for macOS permissions and offers
+the plugin, so those choices are theirs to click.
+
+## 7. Check it all
 
 Run `hc --version`, `claude plugin list`, and
 `~/src/coordinator/install.sh`, which prints "already linked" for each skill
 when it worked. If they added the sidebar, `herdr-app status` should show
 no mod errors. Report each result in one line.
 
-## 7. Hand over
+Then check the links between the tools:
+
+```sh
+python3 ~/src/coordinator/skills/coordinator/scripts/link_check.py
+```
+
+It prints one line per link: `works`, `not installed`, `broken` or
+`not known`, and exits 1 when a link is broken. It only reads, and leaves a
+Herdr that is not running stopped. A missing
+optional tool reads `not installed`, which is fine. `not known` means there
+is nothing to judge by yet, such as a tool that has not reported what it
+read. For a `broken` line, tell them what it says is wrong and what to do.
+Run it again after any of these tools updates.
+
+## 8. Hand over
 
 Tell them how to start, in these words or close to them:
 

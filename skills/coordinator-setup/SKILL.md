@@ -22,7 +22,7 @@ Summarize in a few short lines:
 - Machine OS and Python version
 - Base tools (`claude`, `git`, `python3`)
 - Session runtime (`hc` and `Herdr.app` — required to start delegates. Without them a coordinator still prints its notes and status with `fleet_status.py --resume <domain>`, with no fleet listed, and `fleet-sweep`, `backlog_check.py` and `config_ctl.py` work)
-- Optional integration tools (`gh` login status for PR and issue watching, `tmux`, `inbox` plugin)
+- Optional integration tools (`gh` login status for PR and issue watching, `tmux`, `inbox` plugin, Vignette)
 - Whether `~/.config/coordinator/config.json` and `instructions.md` exist and pass validation
 - Whether the `compact` SessionStart hook and `watcher_check.py` scheduler are installed
 
@@ -38,6 +38,7 @@ Skip anything already settled unless the user asked to change it. Ask concise qu
 4. **Delegate flags and integrations**: Common `delegate_claude_args` such as `["--autocompact", "300000"]`, `delegate_env`, `github` (`auto` / `on` / `off`), `inbox` (`auto` / `on` / `off`), or domain-specific overrides under `domains.<name>`.
 5. **Personal workflow rules (`instructions.md`)**: Ask if they want standing plain-English rules in `~/.config/coordinator/instructions.md` (for example branch prefixes, Graphite / Linear / Jira habits, or test rules). Coordinator loads this file on start and resume and passes its path to new delegates.
 6. **Optional automation**: Ask before adding the `compact` SessionStart hook in `~/.claude/settings.json` or the `watcher_check.py --send` scheduler from `SETUP.md`.
+7. **Vignette**: On a Mac without it, offer it as `SETUP.md` describes. Nothing else needs it.
 
 ## 3. Preview, apply, and verify
 
@@ -53,6 +54,16 @@ python3 ~/.claude/skills/coordinator/scripts/config_ctl.py --check
 ```
 
 Report what changed, what stayed at default, and how to run `/coordinator <domain>`.
+
+## 4. Check the links between the tools
+
+Run:
+
+```sh
+python3 ~/.claude/skills/coordinator/scripts/link_check.py
+```
+
+It says for each link between Coordinator, Herdr, Inbox and Vignette whether it `works`, is `not installed`, is `broken` or is `not known`, and only reads. Show its lines. For a `broken` one, say what is wrong and what to do next. A missing optional tool is no problem.
 
 ## Ongoing customization
 
