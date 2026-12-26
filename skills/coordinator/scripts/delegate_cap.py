@@ -187,6 +187,8 @@ def main() -> int:
         entry = dict(coordinator=coordinator, to=args.to, working=count, global_working=slots.occupied)
         if delegate:
             entry["delegate"] = delegate
+        if args.send is not None:
+            entry["sending"] = True
         if args.resuming:
             entry["resuming"] = args.resuming
         counts = f"{count} of {cap_limit} working ({slots.occupied} of {global_limit} globally)"
