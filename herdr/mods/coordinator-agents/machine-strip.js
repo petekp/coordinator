@@ -6,8 +6,8 @@ import { div } from "gpui-kit";
 import { Popup, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, home, readTextFile, settings, watchFolder } from "herdr";
 import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnapshot } from "./machine-glance.js";
-import { holderIcon, ring, slotLine } from "./machine-marks.js";
-import { ROW_ICON, ROW_ICON_GAP, fitted, textWidth } from "./machine-slots.js";
+import { ring, rowMark, slotLine } from "./machine-marks.js";
+import { PART_GAP, fitted, folderProject, textWidth } from "./machine-slots.js";
 import { sidebarWidth } from "./sidebar.js";
 import { mix, projectIcon } from "./tile.js";
 
@@ -41,7 +41,6 @@ function palette(t) {
     ...(settings().dark === false ? TONES.light : TONES.dark),
     old: dim,
     quiet: mix(dim, muted, 0.6),
-    busy: mix(muted, foreground, 0.7),
     label: mix(muted, foreground, 0.55),
     strong: mix(muted, foreground, 0.85),
     value: muted,
@@ -124,7 +123,7 @@ export class MachineStrip {
   whatShows() {
     if (!this.snapshot) return "";
     const now = Date.now();
-    const rows = this.snapshot.machines.map((m) => [m.id, m.name, m.slots, machineStatus(this.snapshot, m, now, () => null)]);
+    const rows = this.snapshot.machines.map((m) => [m.id, m.name, machineStatus(this.snapshot, m, now)]);
     return JSON.stringify([rows, this.herdrNames, this.open && this.text]);
   }
 
@@ -152,12 +151,13 @@ export class MachineStrip {
     const now = Date.now();
     const opened = machines.find((m) => m.id === this.open);
     const projectOf = this.projectOf(projects);
+    const projectAt = (folder) => folderProject(projects, folder);
     return v_flex().id("machine-strip").relative().flex_none().pt(8).px(8).pb(STRIP_BOTTOM)
       .on_hover((hovered) => { this.isPointed = hovered; })
-      .children(machines.map((m) => this.row(t, colors, m, machineStatus(this.snapshot, m, now, projectOf), isRail)))
+      .children(machines.map((m) => this.row(t, colors, m, machineStatus(this.snapshot, m, now), isRail)))
       .child(div().absolute().right(-CARD_GAP).bottom(STRIP_BOTTOM)
         .child(Popup.new("machine-details", div().size(0)).anchor("bottom_left")
-          .when(Boolean(opened), (el) => el.content(this.card(t, colors, machineDetails(this.snapshot, opened, now, projectOf))))));
+          .when(Boolean(opened), (el) => el.content(this.card(t, colors, machineDetails(this.snapshot, opened, now, projectOf, projectAt))))));
   }
 
   projectOf(projects) {
@@ -165,7 +165,7 @@ export class MachineStrip {
     return (address) => owners.get(herdrAddress(address, this.herdrNames)) ?? null;
   }
 
-  // The narrow sidebar has room for the name alone, in its status's color.
+  // The narrow sidebar has room for the name alone, in its warning's color.
   row(t, colors, { id, name }, { parts }, isRail) {
     const isOpen = this.open === id;
     const base = h_flex().id(`glance-${id}`).h(ROW_HEIGHT).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
@@ -174,26 +174,15 @@ export class MachineStrip {
       .tooltip(`${name}: ${parts.map((p) => p.text).join(" · ")}`)
       .on_click((_e, cx) => this.toggle(id, cx));
     if (isRail) {
-      return base.justify_center().text_color(colors[parts.at(-1).tone])
+      const warning = parts.filter((p) => !p.isSlot).at(-1);
+      return base.justify_center().text_color(colors[warning?.tone ?? "quiet"])
         .child(div().min_w(0).truncate().child(name));
     }
-    const room = sidebarWidth() - ROW_SPACING - textWidth(name);
-    const hasRoomForAll = textWidth(parts.map((p) => p.text).join("·")) + 2 * ROW_ICON_GAP <= room;
-    // A problem says more than the "Busy" before it.
-    const said = parts.length > 1 && hasRoomForAll ? parts : [{ ...parts.at(-1), ...fitted(parts.at(-1), room) }];
+    const { shown, isCramped } = fitted(parts, sidebarWidth() - ROW_SPACING - textWidth(name));
     return base.pl(8).pr(10).gap(8).text_color(t.muted)
-      .child(div().flex_none().child(name))
-      .child(h_flex().flex_1().min_w(0).gap(ROW_ICON_GAP).justify_end().children(said.flatMap((part, i) => [
-        ...(i ? [div().flex_none().text_color(colors[said[i - 1].tone]).child("·")] : []),
-        ...this.words(t, colors, part, i === said.length - 1),
-      ])));
-  }
-
-  // The icon of a holder that the words name goes before them. Other icons go after them, as a list.
-  words(t, colors, { text, tone, holders = [], isNamed = false }, isLast) {
-    const words = div().text_color(colors[tone]).when(isLast, (el) => el.min_w(0).truncate()).when(!isLast, (el) => el.flex_none()).child(text);
-    const icons = holders.map((h) => holderIcon(t, colors, h, ROW_ICON));
-    return isNamed ? [...icons, words] : [words, ...icons];
+      .child(div().when(isCramped, (el) => el.flex_1().min_w(0).truncate()).when(!isCramped, (el) => el.flex_none()).child(name))
+      .child(h_flex().when(isCramped, (el) => el.flex_none()).when(!isCramped, (el) => el.flex_1().min_w(0))
+        .gap(PART_GAP).items_center().justify_end().children(shown.map((part) => rowMark(colors, part))));
   }
 
   // A press on a row switches the details itself, so only a press elsewhere closes them here.

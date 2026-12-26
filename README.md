@@ -148,7 +148,8 @@ asks about the rest. The agent asks at install whether to keep the check.
 
 The `coordinator-agents` mod can also draw the sidebar as a list of
 projects, as `herdr/layouts/projects.json` does. That list can end with one
-row per machine, such as "Studio: Busy". A click opens the machine's details.
+row per machine. A row shows the icon of each kind of slot in use, with how
+many are taken, after any warning. A click opens the machine's details.
 
 The mod reads the rows from `~/.local/state/machine-glance/snapshot.json`,
 which a program of yours writes about once a minute. Without the file there
@@ -168,7 +169,8 @@ reads half of it.
     "power": { "source": "battery", "percent": 78, "charging": false },
     "problems": [{ "kind": "battery", "text": "On battery, 78%" }],
     "slots": [{ "kind": "vm", "total": 2, "free": 1,
-      "holders": [{ "terminal": "studio/t1a2", "label": "Test run" }] }],
+      "holders": [{ "terminal": "studio/t1a2", "label": "Test run",
+        "folder": "/Users/ana/Code/bakery" }] }],
     "top": [{ "terminal": "studio/t1a2", "cores": 1.9, "memory_gb": 8.1 },
       { "name": "Browser", "cores": 0.6, "memory_gb": 7.6 }]
   }]
@@ -178,8 +180,19 @@ reads half of it.
 - `reach` is `ok`, `no_answer` or `away`. `memory_pressure` is `normal`,
   `warning` or `critical`. A slot's `kind` is `vm`, `chrome`, `gpu` or
   `xcodebuild`.
-- The row shows the first of `problems`, whose `kind` is `battery`, `disk`,
-  `memory_pressure` or a word of your own.
+- A row counts headless Chrome, virtual machines, graphics tests and Xcode
+  builds, in that order. The icon and number brighten when none is left.
+- Before those, a row shows its warnings: a `busy` machine's processor, then
+  the first of `problems`. A problem's `kind` is `battery`, `disk`,
+  `memory_pressure` or a word of your own. The first three show as an icon
+  with a value, in yellow or red. A word of your own shows the problem's
+  `text`. With nothing else to show, a row says "Room".
+- A narrow row drops slot counts from the end. Its tooltip says everything in
+  words.
+- A slot holder's `folder`, which is optional, is the full path its job runs in
+  on its own machine. It gives the project of a holder that has no terminal
+  here: the project whose folder holds that path, or for a path in
+  `<parent>/worktrees/<repo>/`, the project at `<parent>/<repo>`.
 - `disk_total_gb` is optional. It fills the disk's ring, which stays empty
   without it.
 - Write `null` for a value that could not be read. The details then say "Not
@@ -189,7 +202,7 @@ reads half of it.
   reading.
 - Once `written_at` is over 5 minutes old, every row says how old it is.
 
-The details name a terminal by its project. If your snapshot and Herdr name a
+The details name a terminal or a folder by its project. If your snapshot and Herdr name a
 machine differently, add `~/.config/herdr-app/machine-glance.json`. It gives
 Herdr's name for each `id`, and `""` for the computer itself, as in
 `{ "studio": "", "laptop": "travel" }`.

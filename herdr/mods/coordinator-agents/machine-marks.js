@@ -1,8 +1,9 @@
-// The marks in a machine's row and details: a ring for each reading, a square for each slot, and
-// the icon of whoever holds a slot.
+// The marks in a machine's row and details: an icon with a number in the row, a ring for each
+// reading, a square for each slot, and the icon of whoever holds a slot.
 
 import { PathBuilder, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import { ROW_ICON, SLOT_ICON_GAP, READING_ICON_GAP } from "./machine-slots.js";
 import { projectIcon } from "./tile.js";
 
 const RING = 46;
@@ -61,8 +62,16 @@ export function ring(colors, { name, icon, value, label, about, percent, tone })
     .child(div().text_size(11).text_color(colors.quiet).child(label));
 }
 
+// One part of a row: words, or an icon with its number. Words alone may be cut short.
+export function rowMark(colors, { text, tone, icon, value, isSlot }) {
+  if (!icon) return div().min_w(0).truncate().text_color(colors[tone]).child(text);
+  return h_flex().flex_none().items_center().gap(isSlot ? SLOT_ICON_GAP : READING_ICON_GAP).text_color(colors[tone])
+    .child(svg(iconFile(icon)).size(ROW_ICON).flex_none().text_color(colors[tone]))
+    .child(value);
+}
+
 // The project's icon, or the first letter of the name when the holder is in no project here.
-export function holderIcon(t, colors, { project, name }, size) {
+function holderIcon(t, colors, { project, name }, size) {
   if (project) return projectIcon(t, project, size);
   return h_flex().size(size).flex_none().items_center().justify_center().rounded(size * 0.28).bg(colors.track)
     .text_size(size * 0.6).font_semibold().text_color(colors.label).child([...name][0].toUpperCase());
