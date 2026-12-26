@@ -161,7 +161,8 @@ reads half of it.
     "id": "studio", "name": "Studio", "reach": "ok",
     "read_at": "2026-03-04T15:41:02-08:00",
     "busy": true, "cores": 16, "cpu_percent": 42,
-    "memory_pressure": "normal", "disk_available_gb": 85,
+    "memory_pressure": "normal",
+    "disk_available_gb": 85, "disk_total_gb": 995,
     "power": { "source": "battery", "percent": 78, "charging": false },
     "problems": [{ "kind": "battery", "text": "On battery, 78%" }],
     "slots": [{ "kind": "vm", "total": 2, "free": 1,
@@ -177,7 +178,10 @@ reads half of it.
   `xcodebuild`.
 - The row shows the first of `problems`, whose `kind` is `battery`, `disk`,
   `memory_pressure` or a word of your own.
-- Write `null` for a value that could not be read. The details leave it out.
+- `disk_total_gb` is optional. It fills the disk's ring, which stays empty
+  without it.
+- Write `null` for a value that could not be read. The details then say "Not
+  read" for the processor, memory, disk or power.
 - A machine needs its `id` and `name`, a problem its `text`, and a slot its
   `kind`. The mod ignores a file that breaks this format and keeps the last
   reading.

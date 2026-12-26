@@ -54,7 +54,7 @@ function reading(machine = {}, { writtenAgo = 0 } = {}) {
 }
 
 function rowSays(machine, options) {
-  const snapshot = reading(machine, options);
+  const snapshot = reading({ cpu_percent: 40, ...machine }, options);
   return machineStatus(snapshot, snapshot.machines[0], NOW, projectOf).parts.map((p) => p.text).join(" · ");
 }
 
@@ -65,6 +65,8 @@ function detailsOf(machine) {
 
 const battery = { kind: "battery", text: "On battery, 78%" };
 const swap = { kind: "swap", text: "Swap at 21 GB" };
+const lowBattery = { power: { source: "battery", percent: 22, charging: false } };
+const nothingRead = { cpu_percent: null, memory_pressure: null, disk_available_gb: null, power: null };
 const noVM = [slot("vm", 1, 0), slot("chrome", 3, 1)];
 const noneFree = [slot("vm", 1, 0), slot("chrome", 3, 0)];
 
@@ -84,6 +86,13 @@ const ROWS = [
   ["Busy", { busy: true, slots: noVM }],
   ["On battery, 78%", { problems: [battery, swap], slots: noVM }],
   ["Busy · On battery, 78%", { busy: true, problems: [battery] }],
+  ["Battery 22%", { ...lowBattery, slots: noVM }],
+  ["Memory very short", { ...lowBattery, memory_pressure: "critical" }],
+  ["Busy · Battery 22%", { ...lowBattery, busy: true }],
+  ["Swap at 21 GB", { ...lowBattery, problems: [swap] }],
+  ["Not read", nothingRead],
+  ["Room", { ...nothingRead, memory_pressure: "normal" }],
+  ["No VM free", { ...nothingRead, slots: noVM }],
   ["No answer for 15 min", { reach: "no_answer", read_at: minutesAgo(15.5), busy: true, problems: [battery] }],
   ["No answer", { reach: "no_answer", read_at: null }],
   ["Away", { reach: "away", read_at: minutesAgo(600), busy: true, problems: [battery] }],
@@ -132,11 +141,14 @@ for (const [name, tone, value, percent, machine] of RINGS) {
   });
 }
 
-test("a problem in a row has its ring's color, or yellow with no ring", () => {
+test("a row's words have the color of the ring they stand for, yellow for a problem with no ring, and none otherwise", () => {
   const toneOf = (machine) => detailsOf(machine).status.parts.at(-1).tone;
   assert.equal(toneOf({ problems: [diskLow], disk_available_gb: 49 }), "bad");
   assert.equal(toneOf({ problems: [battery], power: { source: "battery", percent: 78, charging: false } }), "watch");
   assert.equal(toneOf({ problems: [swap] }), "watch");
+  assert.equal(toneOf(lowBattery), "bad");
+  assert.equal(toneOf({ memory_pressure: "critical" }), "bad");
+  assert.equal(toneOf(nothingRead), "quiet");
 });
 
 test("a row drops its icons before any word", () => {

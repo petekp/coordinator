@@ -1,7 +1,7 @@
 // What the projects list says about each machine, worked out from a snapshot another program writes
 // about once a minute. The repo's README.md lists the snapshot's fields. Pure: it reads nothing from the app itself.
 
-import { readings, ringTone } from "./machine-readings.js";
+import { firstRed, isUnread, readings, ringTone } from "./machine-readings.js";
 import { fullSlots, slotRows } from "./machine-slots.js";
 
 const VERSION = 1;
@@ -79,7 +79,10 @@ export function machineStatus(snapshot, machine, now, projectOf) {
   const busy = machine.busy ? [{ text: "Busy", tone: "busy" }] : [];
   const problem = machine.problems?.[0];
   if (problem) return { isCurrent: true, parts: [...busy, { text: problem.text, tone: ringTone(machine, problem) ?? "watch" }] };
-  return { isCurrent: true, parts: busy.length ? busy : [{ text: "Room", ...fullSlots(machine, projectOf), tone: "quiet" }] };
+  const red = firstRed(machine);
+  if (red) return { isCurrent: true, parts: [...busy, { text: red, tone: "bad" }] };
+  const nothingElse = isUnread(machine) ? "Not read" : "Room";
+  return { isCurrent: true, parts: busy.length ? busy : [{ text: nothingElse, ...fullSlots(machine, projectOf), tone: "quiet" }] };
 }
 
 // A terminal's address as this computer's Herdr writes it. `herdrNames` maps a machine's id in the
@@ -133,8 +136,7 @@ function whenRead(time, now) {
 
 // The last readings of a machine that isn't answering, with no color, since they don't say how it is doing now.
 function lastReadings(machine) {
-  const last = readings(machine).map((r) => ({ ...r, tone: r.tone === "unread" ? "unread" : "old" }));
-  return last.every((r) => r.tone === "unread") ? [] : last;
+  return isUnread(machine) ? [] : readings(machine).map((r) => ({ ...r, tone: r.tone === "unread" ? "unread" : "old" }));
 }
 
 // What a machine's open details show. A machine with no current reading keeps its last readings. Its

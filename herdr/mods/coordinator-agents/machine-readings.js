@@ -7,7 +7,7 @@ const LOW_BATTERY_PERCENT = 30;
 const MEMORY = {
   normal: { value: "Fine", percent: 33, tone: "good" },
   warning: { value: "Short", percent: 66, tone: "watch" },
-  critical: { value: "Very short", percent: 100, tone: "bad" },
+  critical: { value: "Very short", percent: 100, tone: "bad", inRow: "Memory very short" },
 };
 
 const unread = (icon) => ({ icon, value: "Not read", label: icon, about: "Not read", percent: null, tone: "unread" });
@@ -48,10 +48,11 @@ function power({ source, percent, charging }, hasProblem) {
   const shared = { icon: isOnBattery ? "battery" : "power", tone: isLow ? "bad" : hasProblem ? "watch" : "good" };
   // A desktop computer has no charge, and all the power it needs.
   if (charge === null) return { ...shared, value: state, label: "power", about: state, percent: isOnBattery ? null : 100 };
-  return { ...shared, value: `${charge}%`, label: state.toLowerCase(), about: `${state}, ${charge}%`, percent: charge };
+  return { ...shared, value: `${charge}%`, label: state.toLowerCase(), about: `${state}, ${charge}%`, percent: charge, inRow: `Battery ${charge}%` };
 }
 
-// `problem` is the kind of problem that a reading's ring stands for.
+// `problem` is the kind of problem that a reading's ring stands for. `inRow` is what the machine's
+// row says when the ring is red and the snapshot lists no problem. Only a listed problem makes the disk's ring red.
 export function readings(machine) {
   const kinds = new Set((machine.problems ?? []).map((p) => p.kind));
   return [
@@ -61,6 +62,11 @@ export function readings(machine) {
     { name: "Power", problem: "battery", ...power(machine.power ?? {}, kinds.has("battery")) },
   ];
 }
+
+export const isUnread = (machine) => readings(machine).every((r) => r.tone === "unread");
+
+// What the row says for the first red ring, or null when none is red.
+export const firstRed = (machine) => readings(machine).find((r) => r.tone === "bad")?.inRow ?? null;
 
 // The tone of the ring that shows this problem, or null when no ring does.
 export function ringTone(machine, problem) {
