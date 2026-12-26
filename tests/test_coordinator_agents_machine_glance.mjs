@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { fitted } from "../herdr/mods/coordinator-agents/machine-slots.js";
 import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnapshot } from "../herdr/mods/coordinator-agents/machine-glance.js";
 
 const MODULES = {
   "gpui-kit": ["div", "image", "svg", "Background", "PathBuilder"],
   "gpui-base": ["Popup", "h_flex", "v_flex"],
-  herdr: ["appHome", "checking", "exec", "home", "notify", "openOverlay", "pickFiles", "readTextFile", "setShared", "settings", "shared", "watchFolder", "writeTextFile"],
+  herdr: ["appHome", "checking", "exec", "home", "layout", "notify", "openOverlay", "pickFiles", "readTextFile", "run", "setShared", "settings", "shared", "watchFolder", "window", "writeTextFile"],
 };
 const stubOf = (names) => `data:text/javascript,${encodeURIComponent(names.map((n) => `export const ${n} = globalThis.stubs.${n};`).join("\n"))}`;
 registerHooks({ resolve: (name, context, next) => (MODULES[name] ? { url: stubOf(MODULES[name]), shortCircuit: true } : next(name, context)) });
@@ -25,12 +26,15 @@ function element() {
   return node;
 }
 
+const path = new Proxy({}, { get: (_target, name) => () => (name === "build" ? "path" : path) });
+globalThis.window = { paint_path: element };
+
 const disk = {};
 const SNAPSHOT_FILE = "/home/.local/state/machine-glance/snapshot.json";
 const NAMES_FILE = "/app/machine-glance.json";
 globalThis.stubs = {
-  div: element, h_flex: element, v_flex: element, Popup: { new: element },
-  appHome: () => "/app", home: () => "/home", checking: () => false, settings: () => ({ dark: true }),
+  div: element, h_flex: element, v_flex: element, Popup: { new: element }, svg: () => element(), image: () => element(), PathBuilder: { fill: () => path },
+  appHome: () => "/app", home: () => "/home", checking: () => false, settings: () => ({ dark: true }), layout: () => null, shared: () => null,
   readTextFile: async (path) => disk[path] ?? null,
   watchFolder: () => Object.assign(new Promise(() => {}), { cancel: () => {} }),
 };
@@ -40,6 +44,9 @@ const THEME = Object.fromEntries(["dim", "muted", "foreground", "hover", "popove
 const NOW = Date.parse("2026-03-04T15:41:30-08:00");
 const minutesAgo = (minutes) => new Date(NOW - minutes * 60000).toISOString();
 const slot = (kind, total, free) => ({ kind, total, free, holders: total === null ? null : [] });
+const taken = (kind, ...terminals) => ({ kind, total: terminals.length, free: 0, holders: terminals.map((terminal) => ({ terminal, label: `task-${terminal}` })) });
+const PROJECTS = { b: { id: "s1", name: "Bakery", nodes: [] }, l: { id: "s2", name: "Lighthouse", nodes: [] } };
+const projectOf = (address) => PROJECTS[address.split("/")[1]?.[0]] ?? null;
 
 function reading(machine = {}, { writtenAgo = 0 } = {}) {
   const studio = { id: "studio", name: "Studio", reach: "ok", read_at: minutesAgo(writtenAgo), busy: false, problems: [], slots: [slot("vm", 1, 1), slot("chrome", 3, 3)], ...machine };
@@ -47,17 +54,19 @@ function reading(machine = {}, { writtenAgo = 0 } = {}) {
 }
 
 function rowSays(machine, options) {
-  const snapshot = reading(machine, options);
-  return machineStatus(snapshot, snapshot.machines[0], NOW).parts.map((p) => p.text).join(" · ");
+  const snapshot = reading({ cpu_percent: 40, ...machine }, options);
+  return machineStatus(snapshot, snapshot.machines[0], NOW, projectOf).parts.map((p) => p.text).join(" · ");
 }
 
-function detailsOf(machine, projectOf = () => null) {
+function detailsOf(machine) {
   const snapshot = reading(machine);
   return machineDetails(snapshot, snapshot.machines[0], NOW, projectOf);
 }
 
 const battery = { kind: "battery", text: "On battery, 78%" };
 const swap = { kind: "swap", text: "Swap at 21 GB" };
+const lowBattery = { power: { source: "battery", percent: 22, charging: false } };
+const nothingRead = { cpu_percent: null, memory_pressure: null, disk_available_gb: null, power: null };
 const noVM = [slot("vm", 1, 0), slot("chrome", 3, 1)];
 const noneFree = [slot("vm", 1, 0), slot("chrome", 3, 0)];
 
@@ -68,9 +77,22 @@ const ROWS = [
   ["Room", { slots: null, problems: null, busy: null }],
   ["No VM free", { slots: noVM }],
   ["No VM or Chrome free", { slots: noneFree }],
+  ["Bakery has the VM", { slots: [taken("vm", "studio/b1")] }],
+  ["Bakery has every VM", { slots: [taken("vm", "studio/b1", "studio/b2")] }],
+  ["Bakery has every VM", { slots: [taken("vm", ...Array(8).fill("studio/b1"))] }],
+  ["No VM free", { slots: [taken("vm", "studio/b1", "studio/l1")] }],
+  ["No VM free", { slots: [taken("vm", "studio/x1")] }],
+  ["No VM or Chrome free", { slots: [taken("vm", "studio/b1"), taken("chrome", "studio/b2")] }],
   ["Busy", { busy: true, slots: noVM }],
   ["On battery, 78%", { problems: [battery, swap], slots: noVM }],
   ["Busy · On battery, 78%", { busy: true, problems: [battery] }],
+  ["Battery 22%", { ...lowBattery, slots: noVM }],
+  ["Memory very short", { ...lowBattery, memory_pressure: "critical" }],
+  ["Busy · Battery 22%", { ...lowBattery, busy: true }],
+  ["Swap at 21 GB", { ...lowBattery, problems: [swap] }],
+  ["Not read", nothingRead],
+  ["Room", { ...nothingRead, memory_pressure: "normal" }],
+  ["No VM free", { ...nothingRead, slots: noVM }],
   ["No answer for 15 min", { reach: "no_answer", read_at: minutesAgo(15.5), busy: true, problems: [battery] }],
   ["No answer", { reach: "no_answer", read_at: null }],
   ["Away", { reach: "away", read_at: minutesAgo(600), busy: true, problems: [battery] }],
@@ -85,34 +107,81 @@ test("every row says how old the reading is once the file is over 5 minutes old"
   assert.equal(rowSays({ reach: "away" }, { writtenAgo: 12.5 }), "No reading for 12 min");
 });
 
-test("details leave out what could not be read", () => {
-  const unread = { cores: 16, cpu_percent: null, memory_pressure: null, disk_available_gb: null, power: null, slots: [slot("vm", null, null)], top: null };
-  const { facts, slots, top } = detailsOf(unread);
-  assert.deepEqual([facts, slots, top], [[], [], []]);
+test("a reading that could not be read has an empty ring and says so", () => {
+  const unread = { cores: 16, cpu_percent: null, memory_pressure: null, disk_available_gb: null, disk_total_gb: 995, power: null, slots: [slot("vm", null, null)], top: null };
+  const { rings, slots, top } = detailsOf(unread);
+  assert.deepEqual(rings.map((r) => [r.name, r.value, r.percent, r.tone]), ["Processor", "Memory", "Disk", "Power"].map((name) => [name, "Not read", null, "unread"]));
+  assert.deepEqual([slots, top], [[], []]);
   const [entry] = detailsOf({ top: [{ name: "WindowServer", cores: 0.2, memory_gb: null }] }).top;
   assert.equal(entry.memory, null);
 });
 
+const diskLow = { kind: "disk", text: "Disk low, 49 GB" };
+const RINGS = [
+  ["Processor", "good", "84%", 84, { cpu_percent: 84 }],
+  ["Processor", "watch", "85%", 85, { cpu_percent: 85 }],
+  ["Processor", "watch", "40%", 40, { cpu_percent: 40, busy: true }],
+  ["Memory", "good", "Fine", 33, { memory_pressure: "normal" }],
+  ["Memory", "watch", "Short", 66, { memory_pressure: "warning" }],
+  ["Memory", "bad", "Very short", 100, { memory_pressure: "critical" }],
+  ["Disk", "good", "10 GB", 90, { disk_available_gb: 10, disk_total_gb: 100 }],
+  ["Disk", "bad", "49 GB", 51, { disk_available_gb: 49, disk_total_gb: 100, problems: [diskLow] }],
+  ["Disk", "good", "409 GB", null, { disk_available_gb: 409 }],
+  ["Power", "good", "Plugged in", 100, { power: { source: "ac", percent: null, charging: false } }],
+  ["Processor", "watch", "85%", 85, { cpu_percent: 84.6 }],
+  ["Power", "good", "30%", 30, { power: { source: "battery", percent: 30, charging: false } }],
+  ["Power", "bad", "29%", 29, { power: { source: "battery", percent: 29, charging: false } }],
+  ["Power", "good", "20%", 20, { power: { source: "ac", percent: 20, charging: true } }],
+  ["Power", "watch", "78%", 78, { power: { source: "battery", percent: 78, charging: false }, problems: [battery] }],
+];
+for (const [name, tone, value, percent, machine] of RINGS) {
+  test(`the ${name} ring is ${tone} for ${JSON.stringify(machine)}`, () => {
+    const ring = detailsOf(machine).rings.find((r) => r.name === name);
+    assert.deepEqual([ring.tone, ring.value, ring.percent], [tone, value, percent]);
+  });
+}
+
+test("a row's words have the color of the ring they stand for, yellow for a problem with no ring, and none otherwise", () => {
+  const toneOf = (machine) => detailsOf(machine).status.parts.at(-1).tone;
+  assert.equal(toneOf({ problems: [diskLow], disk_available_gb: 49 }), "bad");
+  assert.equal(toneOf({ problems: [battery], power: { source: "battery", percent: 78, charging: false } }), "watch");
+  assert.equal(toneOf({ problems: [swap] }), "watch");
+  assert.equal(toneOf(lowBattery), "bad");
+  assert.equal(toneOf({ memory_pressure: "critical" }), "bad");
+  assert.equal(toneOf(nothingRead), "quiet");
+});
+
+test("a row drops its icons before any word", () => {
+  const said = { text: "Bakery has the VM", shortText: "No VM free", holders: [{ project: PROJECTS.b, name: "Bakery" }] };
+  const shown = (room) => {
+    const { text, holders, isNamed } = fitted(said, room);
+    return [text, holders.length, isNamed];
+  };
+  assert.deepEqual([300, 120, 95, 75].map(shown), [["Bakery has the VM", 1, true], ["Bakery has the VM", 0, true], ["No VM free", 1, false], ["No VM free", 0, false]]);
+});
+
 test("details name a terminal's project, and add up one project's terminals", () => {
-  const projectOf = (address) => ({ "studio/a1": "Bakery", "studio/a2": "Bakery" })[address] ?? null;
   const { slots, top } = detailsOf({
-    slots: [{ kind: "chrome", total: 3, free: 1, holders: [{ terminal: "studio/a1", label: "agent-a1" }, { terminal: "studio/b7", label: "agent-b7" }] }],
-    top: [{ name: "Browser", cores: 1.5, memory_gb: 4 }, { terminal: "studio/a1", cores: 1.2, memory_gb: 2 }, { terminal: "studio/a2", cores: 0.8, memory_gb: 1 }],
-  }, projectOf);
-  assert.equal(slots[0].value, "1 of 3 free · Bakery, agent-b7");
-  assert.deepEqual(top, [{ name: "Bakery", cores: "2 cores", memory: "3 GB" }, { name: "Browser", cores: "1.5 cores", memory: "4 GB" }]);
+    slots: [{ kind: "chrome", total: 4, free: 1, holders: [{ terminal: "studio/b1", label: "Proof the timer" }, { terminal: "studio/x7", label: "agent-x7" }] }],
+    top: [{ name: "Browser", cores: 1.5, memory_gb: 4 }, { terminal: "studio/b1", cores: 1.2, memory_gb: 2 }, { terminal: "studio/b2", cores: 0.8, memory_gb: 1 }],
+  });
+  assert.deepEqual(slots[0].holders.map((h) => h.about), ["Bakery: Proof the timer", "agent-x7", "Unknown session"]);
+  assert.equal(slots[0].free, 1);
+  assert.deepEqual(top, [{ name: "Bakery", project: PROJECTS.b, cores: "2 cores", memory: "3 GB" }, { name: "Browser", project: null, cores: "1.5 cores", memory: "4 GB" }]);
 });
 
-test("a problem with no line of its own in the details is listed above them", () => {
-  const { facts, problems } = detailsOf({ problems: [battery, swap], power: { source: "battery", percent: 78, charging: false } });
-  assert.deepEqual(problems, ["Swap at 21 GB"]);
-  assert.deepEqual(facts.map((f) => [f.value, f.isProblem]), [["On battery, 78%", true]]);
+test("a problem that no ring shows is listed above the rings", () => {
+  const { problems } = detailsOf({ problems: [battery, swap], power: { source: "battery", percent: 78, charging: false } });
+  assert.deepEqual(problems, [{ text: "Swap at 21 GB", tone: "watch" }]);
+  assert.deepEqual(detailsOf({ problems: [battery], power: null }).problems, [{ text: "On battery, 78%", tone: "watch" }]);
+  assert.deepEqual(detailsOf({ busy: true, cpu_percent: 50, problems: [{ text: "Fans are loud" }] }).problems, [{ text: "Fans are loud", tone: "watch" }]);
 });
 
-test("a machine that isn't answering keeps its last facts without its slots or programs", () => {
-  const { facts, slots, top } = detailsOf({ reach: "no_answer", read_at: minutesAgo(15), disk_available_gb: 409, top: [{ name: "Browser", cores: 1, memory_gb: 4 }] });
-  assert.deepEqual(facts.map((f) => f.value), ["409 GB available"]);
+test("a machine that isn't answering keeps its last readings, uncolored, without its slots or programs", () => {
+  const { rings, slots, top } = detailsOf({ reach: "no_answer", read_at: minutesAgo(15), disk_available_gb: 409, top: [{ name: "Browser", cores: 1, memory_gb: 4 }] });
+  assert.deepEqual(rings.map((r) => [r.value, r.tone]), [["Not read", "unread"], ["Not read", "unread"], ["409 GB", "old"], ["Not read", "unread"]]);
   assert.deepEqual([slots, top], [[], []]);
+  assert.deepEqual(detailsOf({ reach: "no_answer", read_at: null }).rings, []);
 });
 
 test("addresses use this computer's Herdr names for the machines", () => {
@@ -122,18 +191,18 @@ test("addresses use this computer's Herdr names for the machines", () => {
 
 test("a top entry with no core count shows none, and makes its project's total unknown", () => {
   const { top } = detailsOf({
-    top: [{ terminal: "studio/a1", cores: 1.2, memory_gb: 2 }, { terminal: "studio/a2", cores: null, memory_gb: 1 }, { name: "Browser", cores: 0.4, memory_gb: 4 }, { name: "System", cores: null, memory_gb: null }],
-  }, (address) => (address.startsWith("studio/a") ? "Bakery" : null));
+    top: [{ terminal: "studio/b1", cores: 1.2, memory_gb: 2 }, { terminal: "studio/b2", cores: null, memory_gb: 1 }, { name: "Browser", cores: 0.4, memory_gb: 4 }, { name: "System", cores: null, memory_gb: null }],
+  });
   assert.deepEqual(top, [
-    { name: "Browser", cores: "0.4 cores", memory: "4 GB" },
-    { name: "Bakery", cores: null, memory: "3 GB" },
-    { name: "System", cores: null, memory: null },
+    { name: "Browser", project: null, cores: "0.4 cores", memory: "4 GB" },
+    { name: "Bakery", project: PROJECTS.b, cores: null, memory: "3 GB" },
+    { name: "System", project: null, cores: null, memory: null },
   ]);
 });
 
 test("a tiny amount never reads as 0", () => {
   const { top } = detailsOf({ top: [{ name: "System", cores: 0.02, memory_gb: 0.03 }] });
-  assert.deepEqual(top, [{ name: "System", cores: "under 0.1 cores", memory: null }]);
+  assert.deepEqual(top, [{ name: "System", project: null, cores: "under 0.1 cores", memory: null }]);
 });
 
 const textOf = (machine) => JSON.stringify(reading(machine));
@@ -152,6 +221,7 @@ const MALFORMED = [
   ["a slot with no kind", textOf({ slots: [{ total: 1, free: 1, holders: [] }] })],
   ["a null holder", textOf({ slots: [{ kind: "vm", total: 1, free: 0, holders: [null] }] })],
   ["a null top entry", textOf({ top: [null] })],
+  ["a disk size in words", textOf({ disk_total_gb: "big" })],
   ["a core count in words", textOf({ top: [{ name: "Browser", cores: "two", memory_gb: 1 }] })],
 ];
 for (const [what, text] of MALFORMED) {
@@ -159,8 +229,14 @@ for (const [what, text] of MALFORMED) {
 }
 
 test("a slot of an unknown kind is shown under its own name", () => {
-  const snapshot = parseSnapshot(textOf({ slots: [slot("printer", 2, 1)] }));
-  assert.deepEqual(machineDetails(snapshot, snapshot.machines[0], NOW, () => null).slots, [{ label: "printer", value: "1 of 2 free" }]);
+  const snapshot = parseSnapshot(textOf({ slots: [slot("printer", 2, 2)] }));
+  const [row] = machineDetails(snapshot, snapshot.machines[0], NOW, projectOf).slots;
+  assert.deepEqual([row.label, row.icon, row.free], ["printer", null, 2]);
+});
+
+test("a kind with too many slots to draw is counted in words", () => {
+  const [row] = detailsOf({ slots: [slot("vm", 40, 38)] }).slots;
+  assert.deepEqual([row.count, row.holders, row.free], ["38 of 40 free", [], 0]);
 });
 
 test("the file of Herdr's names must be a map of names", () => {
@@ -192,6 +268,8 @@ test("malformed files keep the last reading, and a corrected file replaces it", 
   await write({ [SNAPSHOT_FILE]: now({ top: [{ terminal: "studio/a1", cores: null, memory_gb: 1 }] }) });
   strip.toggle("studio", cx);
   assert.ok(words().includes("Unknown session"));
+  await write({ [SNAPSHOT_FILE]: now({ slots: [taken("vm", "studio/x1")] }) });
+  assert.deepEqual(words().slice(0, 3), ["Studio", "No VM free", "T"]);
 });
 
 test("a redraw that fails gives no rows instead of throwing", (t) => {
