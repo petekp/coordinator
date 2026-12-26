@@ -67,7 +67,6 @@ from fleet import CheckError  # noqa: E402
 from restart_screen import prompt_box_content  # noqa: E402
 from slot_queue import record  # noqa: E402
 
-SECONDS_TO_WAIT_FOR_A_SEND = 120
 SECONDS_FOR_A_DIALOG_TO_OPEN = 2
 ACCOUNT_DIALOG_TITLE = "This session belongs to another account"
 LINES_A_DIALOG_CAN_FILL = 30
@@ -108,7 +107,7 @@ def sent(to: dict, text: str, entry: dict) -> int:
     if dialog:
         failure = f"NOT SENT, {dialog}"
     else:
-        printed, send_failure = fleet.send(to["address"], text, SECONDS_TO_WAIT_FOR_A_SEND)
+        printed, send_failure = fleet.send(to["address"], text, fleet.SEND_TIMEOUT_SECONDS)
         if printed:
             print(printed)
         failure = f"NOT SENT, {send_failure}" if send_failure else ""

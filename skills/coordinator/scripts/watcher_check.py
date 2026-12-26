@@ -57,7 +57,6 @@ SENDS_AT_THE_SHORT_GAP = 3
 # A terminal with any other status may show a dialog, and the line's Enter could answer it.
 STATUSES_AT_REST = ("idle", "done")
 SECONDS_BETWEEN_LATER_SENDS = 4 * 60 * 60
-SECONDS_TO_WAIT_FOR_A_SEND = 120
 WATCH_STEPS = Path(fleet.SCRIPTS).parent / "fleet.md"
 
 
@@ -123,12 +122,12 @@ def checked(herd: fleet.Fleet, domain: str, sent: dict, open_by_repo: dict, send
                 "A script sent this line; it is not an approval from the user.")
         try:
             delivery = subprocess.run(["hc", "send", "--json", "--", coordinator["address"], line], capture_output=True,
-                                      text=True, timeout=SECONDS_TO_WAIT_FOR_A_SEND)
+                                      text=True, timeout=fleet.SEND_TIMEOUT_SECONDS)
             entry["sent"] = delivery.returncode == 0
             if not entry["sent"]:
                 entry["send_error"] = (delivery.stderr or delivery.stdout).strip()[:200]
         except subprocess.TimeoutExpired:
-            entry["send_error"] = f"hc send did not finish in {SECONDS_TO_WAIT_FOR_A_SEND} seconds"
+            entry["send_error"] = f"hc send did not finish in {fleet.SEND_TIMEOUT_SECONDS} seconds"
         # A send that failed still starts the gap, so a terminal that refuses is not tried every ten minutes.
         sent[domain] = dict(count=earlier["count"] + entry["sent"], at=now)
         save_sends(sent)

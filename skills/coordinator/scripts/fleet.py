@@ -73,7 +73,9 @@ WATCH_DIR = STATE_DIR / "watch"
 SCRIPTS = str(Path(__file__).resolve().parent)
 SHORT_SESSION_ID = 8
 COMMAND_TIMEOUT_SECONDS = 60
-SEND_TIMEOUT_SECONDS = COMMAND_TIMEOUT_SECONDS + 60
+# `hc send` holds a message for up to its `draft_wait` setting while a person has unsent text in the
+# terminal. Stopping it before then drops the message, so this allows a `draft_wait` of 5 minutes.
+SEND_TIMEOUT_SECONDS = 360
 HC_NOT_FOUND = 3
 DELEGATE_FLAGS = [str(arg) for arg in CONFIG["delegate_claude_args"]]
 TERMINAL_NAME = re.compile(r"[a-z0-9_-]{1,32}")
