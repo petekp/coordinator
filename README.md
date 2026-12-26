@@ -73,6 +73,8 @@ Optional:
 - The [inbox](https://github.com/petekp/inbox) mod for Claude Code collects
   every question in one pane. The scripts read its saved questions when it
   is installed.
+- [Vignette](https://github.com/petekp/vignette), a Mac screenshot app: agents
+  show images, and you answer by drawing on them.
 - The Coordinator layout for Herdr is in `herdr/`, described under
   [Herdr sidebar](#herdr-sidebar). Its sidebar names the tabs the scripts
   start. Without it, those tabs keep the app's default names.
@@ -258,6 +260,7 @@ Each script's `--help` covers it in full.
 | `delegate_end.py` | ends a quiet delegate, and resumes it later |
 | `coordinator_restart.py` | starts, restarts and stops coordinators |
 | `config_ctl.py` | detects tools, validates `config.json`, previews and applies overrides safely |
+| `link_check.py` | says for each link between Coordinator, Herdr, Inbox and Vignette whether it works, is not installed, is broken or is not known |
 | `watcher_check.py` | run by a scheduler, tells each coordinator with work and no fleet watcher to arm one; SETUP.md has examples |
 | `sweep.py` (fleet-sweep) | reports leftovers and removes the safe ones |
 
