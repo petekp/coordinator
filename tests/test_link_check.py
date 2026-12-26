@@ -112,28 +112,72 @@ class TestLinkCheck(unittest.TestCase):
         change(value)
         self.write_json(relative, value)
 
-    def rename_saved_ask(self, saved_store: dict, sessions):
-        for session in sessions:
-            saved_store[f"s:{session}"]["ledger"]["items"] = [{"kind": "ask", "prompt": "Which one?"}]
+    def test_how_many_running_sessions_it_takes_to_break_a_saved_data_link(self):
+        def unreadable(store):
+            store["s:s1"]["ledger"]["items"] = [{"kind": "ask", "prompt": "Which one?"}]
 
-    def test_one_running_session_coordinator_cannot_read_breaks_the_link_beside_ended_ones_it_can(self):
+        def no_findings_field(store):
+            store["s:s1"]["ledger"].pop("findings")
+
+        def absent(*sessions):
+            return lambda store: [store.pop(f"s:{session}") for session in sessions]
+
+        def empty(*sessions):
+            return lambda store: [store[f"s:{session}"]["ledger"].update(items=[]) for session in sessions]
+
+        def title_ending_in_none(store):
+            store["s:s1"]["ledger"]["findings"] = [{"title": "Timeout default: None"}]
+
+        def another_version(store):
+            for saved in store.values():
+                saved["version"] = 2
+
+        questions, findings = "saved questions and tasks", "saved findings"
+        cases = [
+            ("an item that cannot be read", unreadable, questions, "broken", "1 running session"),
+            ("an entry without the field", no_findings_field, findings, "broken", "no findings field"),
+            ("two absent entries", absent("s1", "s2"), questions, "works", "2 running sessions"),
+            ("three absent entries", absent("s1", "s2", "s3"), questions, "broken", "3 of 4"),
+            ("two empty lists", empty("s1", "s2"), questions, "works", "2 running sessions"),
+            ("three empty lists", empty("s1", "s2", "s3"), questions, "broken", "3 of 4"),
+            ("a title ending in None", title_ending_in_none, findings, "works", "4 running sessions"),
+            ("another saved version", another_version, questions, "broken", "version 2"),
+        ]
+        for name, change, what, state, detail in cases:
+            with self.subTest(name):
+                self.install_tools()
+                self.change(STORE, change)
+                link = self.check()[1]["coordinator", "inbox", what]
+                self.assertEqual(link["state"], state, link)
+                self.assertIn(detail, link["detail"])
+
+    def test_one_absent_entry_and_no_other_session_read_is_not_known(self):
         self.install_tools()
-        self.change(STORE, lambda store: store.update({"s:ended": json.loads(json.dumps(store["s:s1"]))}))
-        self.change(STORE, lambda store: self.rename_saved_ask(store, ["s1"]))
+        self.change(STORE, lambda store: store.pop("s:s1"))
+        for session in SESSIONS[1:]:
+            (self.home / SUMMARY.format(session)).unlink()
         code, links = self.check()
-        self.assertEqual(code, 1)
-        link = links["coordinator", "inbox", "saved questions and tasks"]
+        self.assertEqual(code, 0, links)
+        self.assertEqual(links["coordinator", "inbox", "saved questions and tasks"]["state"], "not known")
+
+    def test_herdr_terminals_without_the_fields_coordinator_reads_are_broken(self):
+        self.install_tools()
+        hc = self.sb.bin_dir / "hc"
+        hc.write_text(hc.read_text().replace('"labels"', '"tags"'))
+        link = self.check()[1]["coordinator", "herdr", "terminals"]
         self.assertEqual(link["state"], "broken")
-        self.assertIn("1 of 4", link["detail"])
+        self.assertIn("labels", link["detail"])
 
-    def test_a_running_session_saved_without_a_findings_field_breaks_the_findings_link(self):
+    def test_data_a_reader_reports_missing_is_not_known_unless_inbox_holds_goals(self):
         self.install_tools()
-        self.change(STORE, lambda store: store["s:s1"]["ledger"].pop("findings"))
-        for session in SESSIONS:
-            self.change(SUMMARY.format(session), lambda summary: summary.update(findings=[]))
-        code, links = self.check()
-        self.assertEqual(code, 1)
-        self.assertEqual(links["coordinator", "inbox", "saved findings"]["state"], "broken")
+        entries = [{"with": source, "what": what, "state": "missing", "at": "2999-01-01T00:00:00Z"}
+                   for source, what in (("herdr", "the session in front"), ("inbox", "session goals"))]
+        self.write_json(".local/state/vignette/links.json", {"format": 1, "links": entries})
+        links = self.check()[1]
+        front = links["vignette", "herdr", "the session in front"]
+        self.assertEqual(front["state"], "not known")
+        self.assertIn("window was closed", front["detail"])
+        self.assertEqual(links["vignette", "inbox", "session goals"]["state"], "broken")
 
     def test_a_current_report_is_believed_over_what_the_summaries_look_like(self):
         self.install_tools(goal_field="aim")

@@ -63,10 +63,6 @@ class Link:
     detail: str
 
 
-def home() -> Path:
-    return Path.home()
-
-
 def read_json(path: Path):
     """The file's JSON, or None when there is no file or it cannot be read."""
     try:
@@ -84,7 +80,7 @@ def as_list(value) -> list:
 
 
 def state_home() -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME") or home() / ".local" / "state")
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
 
 
 def herdr_is_running() -> bool:
@@ -105,7 +101,7 @@ def herdr_is_running() -> bool:
 
 
 def app_bundle(name: str) -> Path | None:
-    candidates = (home() / "Applications" / f"{name}.app", Path("/Applications") / f"{name}.app")
+    candidates = (Path.home() / "Applications" / f"{name}.app", Path("/Applications") / f"{name}.app")
     return next((path for path in candidates if path.exists()), None)
 
 
@@ -114,7 +110,6 @@ def summaries_folder() -> Path:
 
 
 def read_summaries() -> list[dict]:
-    """Inbox's summary of each running session."""
     found = (read_json(path) for path in sorted(summaries_folder().glob("*.json")))
     return [summary for summary in found if isinstance(summary, dict)]
 
@@ -135,11 +130,11 @@ def holds_ask(summary: dict) -> bool:
 def inbox_plugins() -> list[Path]:
     """The folders Claude Code loads Inbox from: a marketplace's, or a named plugin folder."""
     folders = []
-    installed = as_dict(read_json(home() / ".claude" / "plugins" / "installed_plugins.json"))
+    installed = as_dict(read_json(Path.home() / ".claude" / "plugins" / "installed_plugins.json"))
     for name, entries in as_dict(installed.get("plugins")).items():
         if name.startswith("inbox@"):
             folders += [Path(str(entry.get("installPath") or "")) for entry in map(as_dict, as_list(entries))]
-    settings = as_dict(read_json(home() / ".claude" / "settings.json"))
+    settings = as_dict(read_json(Path.home() / ".claude" / "settings.json"))
     named = (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS")
              or as_dict(settings.get("env")).get("CLAUDE_CODE_PLUGIN_DIRS") or "")
     for folder in filter(None, str(named).split(os.pathsep)):
@@ -151,7 +146,7 @@ def inbox_plugins() -> list[Path]:
 
 def is_installed(tool: str) -> bool:
     if tool == "herdr":
-        return bool(shutil.which("hc") or app_bundle("Herdr") or (home() / ".local" / "bin" / "hc").exists())
+        return bool(shutil.which("hc") or app_bundle("Herdr") or (Path.home() / ".local" / "bin" / "hc").exists())
     if tool == "inbox":
         # Codex and other apps load Inbox from their own places, and show it by its summaries.
         return bool(inbox_plugins() or config.CONFIG["inbox_store"] or any(summaries_folder().glob("*.json")))
@@ -194,7 +189,7 @@ def terminals_link() -> tuple[Link, list[dict]]:
         return Link("coordinator", "herdr", "terminals", state, detail)
 
     if not shutil.which("hc"):
-        local = home() / ".local" / "bin" / "hc"
+        local = Path.home() / ".local" / "bin" / "hc"
         if local.exists():
             return link(BROKEN, f"hc is at {local} but not on PATH. Add that folder to PATH."), []
         return link(NOT_INSTALLED, "hc, Herdr's command, is not installed"), []
@@ -258,24 +253,30 @@ def saved_data_links(summaries: list[dict]) -> list[Link]:
                              f"version {inbox_state.SESSION_VERSION}. {next_step('coordinator', 'inbox')}")
     result = []
     claude = claude_summaries(summaries)
-    running = {session_id(s) for s in claude} & set(saved)
+    running = {session_id(s) for s in claude}
     listing = {"items": {session_id(s) for s in claude if holds_ask(s)},
                "findings": {session_id(s) for s in claude if s.get("findings")}}
     for what, field in ((QUESTIONS, "items"), (FINDINGS, "findings")):
-        found = {session for session, items in held.items()
-                 if any(text.startswith("finding: ") == (field == "findings") and not text.endswith(": None")
-                        for _, text in items)}
-        lacking = sum(field not in as_dict(saved[session].get("ledger")) for session in running)
-        expected, missed = listing[field], listing[field] - found
+        lines = {session: [text for _, text in held[session] if text.startswith("finding: ") == (field == "findings")]
+                 for session in running & set(saved)}
+        lacking = sum(field not in as_dict(saved[session].get("ledger")) for session in lines)
+        # Each line is "<kind>: <text>", and the reader puts None where it finds no text.
+        unread = sum(any(text.split(": ", 1)[1] == "None" for text in texts) for texts in lines.values())
+        read = {session for session, texts in lines.items() if texts}
+        # No saved entry or an empty list can be another config folder's session, or a summary not yet rewritten.
+        missed = listing[field] - read
         state = BROKEN
         if lacking:
-            detail = f"{lacking} running sessions have no {field} field in what Inbox saved, which Coordinator reads."
-        elif missed:
-            detail = f"Coordinator found no {what} for {len(missed)} of {len(expected)} running sessions that have some."
-        elif expected:
-            state, detail = WORKS, f"found for every running session that has some ({len(expected)})"
+            detail = (f"What Inbox saved for {inbox_state.plural(lacking, 'running session')} has no {field} field, "
+                      "which Coordinator reads.")
+        elif unread:
+            detail = f"Coordinator could not read the text of {what} in {inbox_state.plural(unread, 'running session')}."
+        elif len(missed) >= MANY:
+            detail = f"Coordinator found no {what} for {len(missed)} of {len(listing[field])} running sessions that have some."
+        elif read:
+            state, detail = WORKS, f"found in {inbox_state.plural(len(read), 'running session')}"
         else:
-            state, detail = NOT_KNOWN, f"no running session has {what} to try"
+            state, detail = NOT_KNOWN, f"too few running sessions have {what} to tell"
         if state == BROKEN:
             detail = f"{detail} {next_step('coordinator', 'inbox')}"
         result.append(Link("coordinator", "inbox", what, state, detail))
@@ -283,7 +284,6 @@ def saved_data_links(summaries: list[dict]) -> list[Link]:
 
 
 def counts_links(summaries: list[dict], agents: list[dict]) -> list[Link]:
-    """Coordinator reading the count labels Inbox puts on terminals."""
     missing = [NAMES[tool] for tool in ("inbox", "herdr") if not is_installed(tool)]
     result = []
     for what, count, field in COUNTS:
@@ -337,7 +337,6 @@ def goals_field_problem(summaries: list[dict]) -> str:
 
 
 def judged(reader: str, source: str, what: str, entry: dict, summaries: list[dict]) -> tuple[str, str]:
-    """What a report's entry says about its link."""
     updated = max(updated_at(reader), updated_at(source))
     if read_time(entry) < updated:
         return NOT_KNOWN, f"{NAMES[reader]}'s report is older than the last update. Use {NAMES[reader]}, then run this again."
@@ -347,6 +346,9 @@ def judged(reader: str, source: str, what: str, entry: dict, summaries: list[dic
         return BROKEN, (f"{NAMES[reader]} could not read {NAMES[source]}: {entry.get('why') or 'no reason given'}. "
                         f"{next_step(reader, source)}")
     if state == "missing":
+        if goals < MANY:
+            gone = "Herdr's window was closed" if source == "herdr" else f"{NAMES[source]}'s data was not there"
+            return NOT_KNOWN, f"{gone} when {NAMES[reader]} last looked"
         state, found, of = "read", 0, goals
     if state != "read" or not all(type(count) is int and count >= 0 for count in (found, of)):
         return NOT_KNOWN, f"{NAMES[reader]}'s report cannot be understood"
@@ -380,13 +382,6 @@ def reported_links(summaries: list[dict]) -> list[Link]:
             if problem and named == GOALS and state == NOT_KNOWN:
                 state, detail = BROKEN, f"{problem}. {next_step(reader, source)}"
             result.append(Link(reader, source, named, state, detail))
-    expected = {(reader, source) for reader, source, _, _ in REPORTED_LINKS}
-    for reader in ("herdr", "inbox", "vignette"):
-        for entry in report_of(reader)[0]:
-            source, named = entry.get("with"), str(entry.get("what") or "data")
-            known = isinstance(source, str) and source in NAMES and (reader, source) not in expected
-            if known and is_installed(reader) and is_installed(source):
-                result.append(Link(reader, source, named, *judged(reader, source, named, entry, summaries)))
     return result
 
 
