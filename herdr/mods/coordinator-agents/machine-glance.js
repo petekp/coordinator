@@ -1,22 +1,13 @@
 // What the projects list says about each machine, worked out from a snapshot another program writes
 // about once a minute. The repo's README.md lists the snapshot's fields. Pure: it reads nothing from the app itself.
 
+import { readings, ringTone } from "./machine-readings.js";
+import { fullSlots, slotRows } from "./machine-slots.js";
+
 const VERSION = 1;
 const MINUTE_MS = 60000;
 const OLD_AFTER_MS = 5 * MINUTE_MS;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-// The slot kinds a machine's row names when all are taken.
-const SHOWN_WHEN_FULL = { vm: "VM", chrome: "Chrome" };
-// Every slot kind, in the order the details list them. A machine with one of an `isSingle` kind
-// says "Free" in place of "1 of 1 free".
-const SLOT_KINDS = [
-  { kind: "chrome", label: "Headless Chrome" },
-  { kind: "vm", label: "Virtual machines" },
-  { kind: "gpu", label: "GPU", isSingle: true },
-  { kind: "xcodebuild", label: "Xcode builds", isSingle: true },
-];
-const MEMORY = { normal: "Not short", warning: "Getting short", critical: "Short" };
 
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value) => typeof value === "string" && value !== "";
@@ -34,6 +25,7 @@ const isMachine = objectWith({
   cores: isNumberOrMissing,
   cpu_percent: isNumberOrMissing,
   disk_available_gb: isNumberOrMissing,
+  disk_total_gb: isNumberOrMissing,
   memory_pressure: isTextOrMissing,
   power: orMissing(objectWith({ percent: isNumberOrMissing })),
   problems: listOf(objectWith({ text: isText })),
@@ -66,18 +58,10 @@ export function parseHerdrNames(text) {
 const minutesSince = (time, now) => Math.max(1, Math.floor((now - Date.parse(time)) / MINUTE_MS));
 const inWords = (minutes) => (minutes === 1 ? "1 minute" : `${minutes} minutes`);
 
-// A slot that could not be read has a null total, so it is never full.
-const isFull = (slot) => slot.total > 0 && slot.free === 0;
-
-function fullSlots(machine) {
-  const full = new Set((machine.slots ?? []).filter(isFull).map((s) => s.kind));
-  const words = Object.entries(SHOWN_WHEN_FULL).filter(([kind]) => full.has(kind)).map(([, word]) => word);
-  return words.length ? `No ${words.join(" or ")} free` : null;
-}
-
 // What a machine's row says: one or two `parts`, each with a tone. `isCurrent` is false when the
-// values are from an earlier time, and `about` then says why in full.
-export function machineStatus(snapshot, machine, now) {
+// values are from an earlier time, and `about` then says why in full. `projectOf` gives the project
+// of a terminal in the snapshot, or null.
+export function machineStatus(snapshot, machine, now, projectOf) {
   const isOld = now - Date.parse(snapshot.written_at) > OLD_AFTER_MS;
   if (isOld) {
     const minutes = minutesSince(snapshot.written_at, now);
@@ -88,14 +72,14 @@ export function machineStatus(snapshot, machine, now) {
     const minutes = machine.read_at ? minutesSince(machine.read_at, now) : null;
     return {
       isCurrent: false,
-      parts: [{ text: minutes ? `No answer for ${minutes} min` : "No answer", tone: "problem" }],
+      parts: [{ text: minutes ? `No answer for ${minutes} min` : "No answer", tone: "watch" }],
       about: minutes ? `No answer for ${inWords(minutes)}` : "No answer",
     };
   }
   const busy = machine.busy ? [{ text: "Busy", tone: "busy" }] : [];
   const problem = machine.problems?.[0];
-  if (problem) return { isCurrent: true, parts: [...busy, { text: problem.text, tone: "problem" }] };
-  return { isCurrent: true, parts: busy.length ? busy : [{ text: fullSlots(machine) ?? "Room", tone: "quiet" }] };
+  if (problem) return { isCurrent: true, parts: [...busy, { text: problem.text, tone: ringTone(machine, problem) ?? "watch" }] };
+  return { isCurrent: true, parts: busy.length ? busy : [{ text: "Room", ...fullSlots(machine, projectOf), tone: "quiet" }] };
 }
 
 // A terminal's address as this computer's Herdr writes it. `herdrNames` maps a machine's id in the
@@ -104,46 +88,6 @@ export function herdrAddress(address, herdrNames) {
   const [id, terminal] = address.split("/");
   const name = herdrNames[id] ?? id;
   return name ? `${name}/${terminal}` : terminal;
-}
-
-function powerWords({ source, percent, charging }) {
-  if (!source) return null;
-  const state = source === "battery" ? "On battery" : charging ? "Charging" : "Plugged in";
-  return percent == null ? state : `${state}, ${percent}%`;
-}
-
-function processorWords({ cpu_percent, cores }) {
-  if (cpu_percent == null) return null;
-  return cores == null ? `${cpu_percent}%` : `${cpu_percent}% of ${cores} cores`;
-}
-
-// Each fact names the kind of problem that colors it.
-function facts(machine) {
-  const kinds = new Set((machine.problems ?? []).map((p) => p.kind));
-  return [
-    { label: "Processor", value: processorWords(machine) },
-    { label: "Memory", value: MEMORY[machine.memory_pressure] ?? null, problem: "memory_pressure" },
-    { label: "Disk", value: machine.disk_available_gb == null ? null : `${machine.disk_available_gb} GB available`, problem: "disk" },
-    { label: "Power", value: powerWords(machine.power ?? {}), problem: "battery" },
-  ].filter((f) => f.value).map((f) => ({ ...f, isProblem: kinds.has(f.problem) }));
-}
-
-function slotRow(slot, projectOf) {
-  const { label = slot.kind, isSingle = false } = SLOT_KINDS.find((k) => k.kind === slot.kind) ?? {};
-  const names = (slot.holders ?? []).map((h) => (h.terminal && projectOf(h.terminal)) || h.label).filter(Boolean);
-  const isOneOfAKind = isSingle && slot.total === 1;
-  const count = isOneOfAKind ? (slot.free ? "Free" : "In use") : `${slot.free} of ${slot.total} free`;
-  return { label, value: [count, ...(names.length ? [[...new Set(names)].join(", ")] : [])].join(" · ") };
-}
-
-function slotRows(machine, projectOf) {
-  const place = (slot) => {
-    const at = SLOT_KINDS.findIndex((k) => k.kind === slot.kind);
-    return at < 0 ? SLOT_KINDS.length : at;
-  };
-  return (machine.slots ?? []).filter((s) => s.total != null && s.free != null)
-    .sort((a, b) => place(a) - place(b))
-    .map((slot) => slotRow(slot, projectOf));
 }
 
 const rounded = (n) => Number(n.toFixed(1));
@@ -169,12 +113,12 @@ function topRows(machine, projectOf) {
   const rows = new Map();
   (machine.top ?? []).forEach((entry, i) => {
     const project = entry.terminal ? projectOf(entry.terminal) : null;
-    const key = project ? `project ${project}` : i;
+    const key = project ? `project ${project.id}` : i;
     const { cores, memory } = rows.get(key) ?? { cores: 0, memory: 0 };
-    rows.set(key, { name: project ?? entry.name ?? "Unknown session", cores: plus(cores, entry.cores), memory: plus(memory, entry.memory_gb) });
+    rows.set(key, { name: project?.name ?? entry.name ?? "Unknown session", project, cores: plus(cores, entry.cores), memory: plus(memory, entry.memory_gb) });
   });
   return [...rows.values()].sort((a, b) => (b.cores ?? -1) - (a.cores ?? -1))
-    .map(({ name, cores, memory }) => ({ name, cores: coresWords(cores), memory: memoryWords(memory) }));
+    .map(({ name, project, cores, memory }) => ({ name, project, cores: coresWords(cores), memory: memoryWords(memory) }));
 }
 
 const twoDigits = (n) => String(n).padStart(2, "0");
@@ -187,20 +131,23 @@ function whenRead(time, now) {
   return isToday ? clock : `on ${MONTHS[read.getMonth()]} ${read.getDate()} ${clock}`;
 }
 
-// What a machine's open details show. `projectOf` gives the project of a terminal in the snapshot, or
-// null. A machine with no current reading keeps its last facts. Its slots and top list are left out,
-// since they say what was running then.
+// The last readings of a machine that isn't answering, with no color, since they don't say how it is doing now.
+function lastReadings(machine) {
+  const last = readings(machine).map((r) => ({ ...r, tone: r.tone === "unread" ? "unread" : "old" }));
+  return last.every((r) => r.tone === "unread") ? [] : last;
+}
+
+// What a machine's open details show. A machine with no current reading keeps its last readings. Its
+// slots and top list are left out, since they say what was running then.
 export function machineDetails(snapshot, machine, now, projectOf) {
-  const status = machineStatus(snapshot, machine, now);
-  const shown = facts(machine);
-  const hasOwnFact = (problem) => shown.some((f) => f.problem === problem.kind);
+  const status = machineStatus(snapshot, machine, now, projectOf);
   const read = machine.read_at ? whenRead(machine.read_at, now) : null;
   return {
     name: machine.name,
     status,
     read,
-    problems: (machine.problems ?? []).filter((p) => !hasOwnFact(p)).map((p) => p.text),
-    facts: shown,
+    problems: (machine.problems ?? []).filter((p) => !ringTone(machine, p)).map((p) => ({ text: p.text, tone: status.isCurrent ? "watch" : "quiet" })),
+    rings: status.isCurrent ? readings(machine) : lastReadings(machine),
     slots: status.isCurrent ? slotRows(machine, projectOf) : [],
     top: status.isCurrent ? topRows(machine, projectOf) : [],
   };
