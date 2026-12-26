@@ -8,7 +8,7 @@ works on this computer.
 Each link reads "works", "not installed", "broken" or "not known". Coordinator's
 own links are tried with the functions its scripts read with. Another tool's
 link is judged by the report that tool writes, in
-~/.local/state/<tool>/links.json. The check only reads. Exit 0 when nothing is
+~/.local/state/<tool>/links.json, or under XDG_STATE_HOME. The check only reads. Exit 0 when nothing is
 broken, 1 when a link is broken.
 """
 
@@ -21,6 +21,7 @@ import os
 import shutil
 import socket
 import sys
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -34,13 +35,17 @@ REPORT_FORMAT = 1
 SUMMARY_FORMAT = 1
 # How many entries the source must hold before a reader that found none counts as broken.
 MANY = 3
+# How long to wait before reading again what looks broken, since the two sides are not read at one moment.
+RECHECK_SECONDS = 2
 
 GOALS = "session goals"
 QUESTIONS = "saved questions and tasks"
 FINDINGS = "saved findings"
-COUNTS = "counts on terminals"
+# Each count Inbox labels a terminal with: (line, its key in a summary's counts, the field Coordinator reads it into).
+COUNTS = (("question counts on terminals", "needsYou", "inbox_asks"),
+          ("finding counts on terminals", "findings", "inbox_findings"))
 
-# The links another tool makes, which only that tool's report can speak for: (reader, source, what, also needed).
+# Links only the reader's report can speak for: (reader, source, what, also needed).
 REPORTED_LINKS = (
     ("vignette", "inbox", GOALS, ()),
     ("vignette", "herdr", "the session in front", ()),
@@ -109,7 +114,7 @@ def summaries_folder() -> Path:
 
 
 def read_summaries() -> list[dict]:
-    """The summary Inbox writes for each running session."""
+    """Inbox's summary of each running session."""
     found = (read_json(path) for path in sorted(summaries_folder().glob("*.json")))
     return [summary for summary in found if isinstance(summary, dict)]
 
@@ -123,12 +128,12 @@ def session_id(summary: dict) -> str:
 
 
 def holds_ask(summary: dict) -> bool:
-    """Whether the summary lists a question or task. Its asks also hold stops and dialogs, which are never saved."""
+    """Whether it lists a question or task. Its asks also hold stops and dialogs, which are never saved."""
     return any(as_dict(ask).get("kind") in ("question", "task") for ask in as_list(summary.get("asks")))
 
 
 def inbox_plugins() -> list[Path]:
-    """The folders Claude Code loads Inbox from: installed from a marketplace, or named as a plugin folder."""
+    """The folders Claude Code loads Inbox from: a marketplace's, or a named plugin folder."""
     folders = []
     installed = as_dict(read_json(home() / ".claude" / "plugins" / "installed_plugins.json"))
     for name, entries in as_dict(installed.get("plugins")).items():
@@ -148,7 +153,7 @@ def is_installed(tool: str) -> bool:
     if tool == "herdr":
         return bool(shutil.which("hc") or app_bundle("Herdr") or (home() / ".local" / "bin" / "hc").exists())
     if tool == "inbox":
-        # Codex and other apps load Inbox from places of their own, and show it by the summaries it writes.
+        # Codex and other apps load Inbox from their own places, and show it by its summaries.
         return bool(inbox_plugins() or config.CONFIG["inbox_store"] or any(summaries_folder().glob("*.json")))
     if tool == "vignette":
         return app_bundle("Vignette") is not None
@@ -159,7 +164,7 @@ def updated_at(tool: str) -> float:
     """When the tool was last updated, as the newest time the files an update replaces were written or changed.
     An installed app keeps the modified time it was built with. 0 when unknown."""
     paths: list[Path] = []
-    if tool == "vignette" or tool == "herdr":
+    if tool in ("vignette", "herdr"):
         bundle = app_bundle(NAMES[tool])
         if bundle:
             paths.append(bundle / "Contents" / "Info.plist")
@@ -208,14 +213,18 @@ def terminals_link() -> tuple[Link, list[dict]]:
     if not listed:
         return link(NOT_KNOWN, "Herdr has no terminals open"), agents
     lost = [field for field in ("foreground", "labels") if read and not any(field in terminal for _, terminal in read)]
+    blank = [field for field in ("status", "session") if not any(agent[field] for agent in running)]
     if len(running) >= MANY:
-        lost += [field for field in ("status", "session") if not any(agent[field] for agent in running)]
+        lost += blank
     if lost:
         return link(BROKEN, f"Coordinator found no {' or '.join(lost)} on any terminal Herdr gave it. "
                             f"{next_step('coordinator', 'herdr')}"), agents
     if not read:
         state = BROKEN if len(listed) >= MANY else NOT_KNOWN
         return link(state, f"Herdr lists {len(listed)} terminals and gave Coordinator none of them"), agents
+    if blank:
+        why = f"found no {' or '.join(blank)}, with too few agents to tell" if running else "found no agent to try"
+        return link(NOT_KNOWN, f"Coordinator read {len(read)} terminals and {why}"), agents
     return link(WORKS, f"read {len(read)} of {len(listed)} terminals"), agents
 
 
@@ -244,65 +253,77 @@ def saved_data_links(summaries: list[dict]) -> list[Link]:
         cause = f"it has no {error} field" if isinstance(error, KeyError) else repr(error)
         return links(BROKEN, f"Coordinator could not read what Inbox saved: {cause}. "
                              f"{next_step('coordinator', 'inbox')}")
-    if len(stored) - len(saved) >= MANY and len(stored) - len(saved) > len(saved):
+    if not saved and len(stored) >= MANY:
         return links(BROKEN, f"Inbox saved its sessions as version {', '.join(versions)}, and Coordinator reads "
                              f"version {inbox_state.SESSION_VERSION}. {next_step('coordinator', 'inbox')}")
     result = []
     claude = claude_summaries(summaries)
-    in_summaries_by_what = {QUESTIONS: sum(map(holds_ask, claude)), FINDINGS: sum(bool(s.get("findings")) for s in claude)}
-    for what, is_finding in ((QUESTIONS, False), (FINDINGS, True)):
-        lines = [[text for _, text in items if text.startswith("finding: ") == is_finding] for items in held.values()]
-        with_text = sum(any(not text.endswith(": None") for text in texts) for texts in lines)
-        in_summaries = in_summaries_by_what[what]
-        if with_text:
-            state, detail = WORKS, f"read them for {with_text} of {len(saved)} saved sessions"
-        elif any(lines) or in_summaries >= MANY:
-            holds = f"{in_summaries} of Inbox's summaries hold some" if in_summaries else "the saved entries have no text"
-            state = BROKEN
-            detail = f"Coordinator read no {what} from what Inbox saved, and {holds}. {next_step('coordinator', 'inbox')}"
+    running = {session_id(s) for s in claude} & set(saved)
+    listing = {"items": {session_id(s) for s in claude if holds_ask(s)},
+               "findings": {session_id(s) for s in claude if s.get("findings")}}
+    for what, field in ((QUESTIONS, "items"), (FINDINGS, "findings")):
+        found = {session for session, items in held.items()
+                 if any(text.startswith("finding: ") == (field == "findings") and not text.endswith(": None")
+                        for _, text in items)}
+        lacking = sum(field not in as_dict(saved[session].get("ledger")) for session in running)
+        expected, missed = listing[field], listing[field] - found
+        state = BROKEN
+        if lacking:
+            detail = f"{lacking} running sessions have no {field} field in what Inbox saved, which Coordinator reads."
+        elif missed:
+            detail = f"Coordinator found no {what} for {len(missed)} of {len(expected)} running sessions that have some."
+        elif expected:
+            state, detail = WORKS, f"found for every running session that has some ({len(expected)})"
         else:
-            state, detail = NOT_KNOWN, f"Inbox has no {what.replace('saved ', '')} to read"
+            state, detail = NOT_KNOWN, f"no running session has {what} to try"
+        if state == BROKEN:
+            detail = f"{detail} {next_step('coordinator', 'inbox')}"
         result.append(Link("coordinator", "inbox", what, state, detail))
     return result
 
 
-def counts_link(summaries: list[dict], agents: list[dict]) -> Link:
-    """Coordinator reading the labels Inbox puts on terminals."""
-    def link(state: str, detail: str) -> Link:
-        return Link("coordinator", "inbox", COUNTS, state, detail)
-
+def counts_links(summaries: list[dict], agents: list[dict]) -> list[Link]:
+    """Coordinator reading the count labels Inbox puts on terminals."""
     missing = [NAMES[tool] for tool in ("inbox", "herdr") if not is_installed(tool)]
-    if missing:
-        return link(NOT_INSTALLED, not_installed(missing))
-    waiting = {session_id(s) for s in claude_summaries(summaries) if as_dict(s.get("counts")).get("needsYou")}
-    owed = [agent for agent in agents if agent["session"] in waiting]
-    labelled = sum(bool(agent["inbox_asks"]) for agent in owed)
-    if labelled:
-        return link(WORKS, f"found them on {labelled} of {len(owed)} terminals with something waiting")
-    if len(owed) >= MANY:
-        return link(BROKEN, f"Inbox has something waiting in {len(owed)} terminals, and Coordinator found the count on "
-                            f"none. {next_step('coordinator', 'inbox')}")
-    return link(NOT_KNOWN, "too few terminals have something waiting to tell")
+    result = []
+    for what, count, field in COUNTS:
+        waiting = {session_id(s) for s in claude_summaries(summaries) if as_dict(s.get("counts")).get(count)}
+        owed = [agent for agent in agents if agent["session"] in waiting]
+        labelled = sum(bool(agent[field]) for agent in owed)
+        if missing:
+            state, detail = NOT_INSTALLED, not_installed(missing)
+        elif labelled:
+            state, detail = WORKS, f"found on {labelled} of {len(owed)} terminals that have some"
+        elif len(owed) >= MANY:
+            state = BROKEN
+            detail = (f"Inbox counts some in {len(owed)} terminals, and Coordinator found the count on none. "
+                      f"{next_step('coordinator', 'inbox')}")
+        else:
+            state, detail = NOT_KNOWN, "too few terminals have some to tell"
+        result.append(Link("coordinator", "inbox", what, state, detail))
+    return result
 
 
-def report_of(tool: str):
-    return read_json(home() / ".local" / "state" / tool / "links.json")
-
-
-def report_entries(report, source: str) -> list[dict]:
-    listed = as_list(as_dict(report).get("links")) if as_dict(report).get("format") == REPORT_FORMAT else []
-    return [entry for entry in listed if isinstance(entry, dict) and entry.get("with") == source]
+def report_of(tool: str) -> tuple[list[dict], str]:
+    """The entries of the tool's report, and what to say of a link that none of them speaks for."""
+    path = state_home() / tool / "links.json"
+    if not path.exists():
+        return [], "has not reported what it read"
+    report = as_dict(read_json(path))
+    if report.get("format") != REPORT_FORMAT or not isinstance(report.get("links"), list):
+        return [], "wrote a report that cannot be understood"
+    return [entry for entry in report["links"] if isinstance(entry, dict)], "reports nothing about this link"
 
 
 def read_time(entry: dict) -> float:
     try:
         return dt.datetime.fromisoformat(str(entry.get("at")).replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return 0
 
 
 def goals_field_problem(summaries: list[dict]) -> str:
-    """What is wrong with the goals in Inbox's summaries, which no report is needed to see."""
+    """What is wrong with the goals in Inbox's summaries, for a link that no current report speaks for."""
     claude = [s for s in summaries if s.get("client") == "claude-code"]
     if not claude:
         return ""
@@ -326,18 +347,15 @@ def judged(reader: str, source: str, what: str, entry: dict, summaries: list[dic
         return BROKEN, (f"{NAMES[reader]} could not read {NAMES[source]}: {entry.get('why') or 'no reason given'}. "
                         f"{next_step(reader, source)}")
     if state == "missing":
-        if goals >= MANY:
-            return BROKEN, (f"{NAMES[reader]} found no data from {NAMES[source]}, which holds {goals} goals. "
-                            f"{next_step(reader, source)}")
-        return NOT_KNOWN, f"{NAMES[reader]} found no data from {NAMES[source]} yet"
-    if state != "read" or not isinstance(found, int) or not isinstance(of, int):
+        state, found, of = "read", 0, goals
+    if state != "read" or not all(type(count) is int and count >= 0 for count in (found, of)):
         return NOT_KNOWN, f"{NAMES[reader]}'s report cannot be understood"
     if of == 0:
         return NOT_KNOWN, f"{NAMES[reader]} had no entry it could use"
     if found:
         return WORKS, f"found {found} of {of}"
     if goals >= MANY:
-        return BROKEN, (f"{NAMES[reader]} read {of} sessions and found no goal, and Inbox's summaries hold {goals}. "
+        return BROKEN, (f"{NAMES[reader]} found no goal, and Inbox's summaries hold {goals}. "
                         f"{next_step(reader, source)}")
     return NOT_KNOWN, f"{NAMES[reader]} found none in {of}, and there is no count to compare"
 
@@ -349,29 +367,25 @@ def reported_links(summaries: list[dict]) -> list[Link]:
         if missing:
             result.append(Link(reader, source, what, NOT_INSTALLED, not_installed(missing)))
             continue
+        listed, why = report_of(reader)
+        lines = []
+        for entry in listed:
+            if entry.get("with") == source:
+                named = str(entry.get("what") or what)
+                lines.append((named, *judged(reader, source, named, entry, summaries)))
+        if not lines or (what == GOALS and all(named != GOALS for named, _, _ in lines)):
+            lines.insert(0, (what, NOT_KNOWN, f"{NAMES[reader]} {why}"))
         problem = goals_field_problem(summaries) if what == GOALS else ""
-        if problem:
-            result.append(Link(reader, source, what, BROKEN, f"{problem}. {next_step(reader, source)}"))
-            continue
-        report = report_of(reader)
-        entries = report_entries(report, source)
-        if not entries:
-            why = "has not reported what it read" if report is None else "reports nothing about this link"
-            result.append(Link(reader, source, what, NOT_KNOWN, f"{NAMES[reader]} {why}"))
-        if entries and what == GOALS and not any(entry.get("what") == GOALS for entry in entries):
-            detail = f"{NAMES[reader]} reports nothing about this link"
-            result.append(Link(reader, source, what, NOT_KNOWN, detail))
-        for entry in entries:
-            named = str(entry.get("what") or what)
-            result.append(Link(reader, source, named, *judged(reader, source, named, entry, summaries)))
+        for named, state, detail in lines:
+            if problem and named == GOALS and state == NOT_KNOWN:
+                state, detail = BROKEN, f"{problem}. {next_step(reader, source)}"
+            result.append(Link(reader, source, named, state, detail))
     expected = {(reader, source) for reader, source, _, _ in REPORTED_LINKS}
     for reader in ("herdr", "inbox", "vignette"):
-        report = report_of(reader)
-        for source in NAMES:
-            if (reader, source) in expected or not is_installed(reader) or not is_installed(source):
-                continue
-            for entry in report_entries(report, source):
-                named = str(entry.get("what") or "data")
+        for entry in report_of(reader)[0]:
+            source, named = entry.get("with"), str(entry.get("what") or "data")
+            known = isinstance(source, str) and source in NAMES and (reader, source) not in expected
+            if known and is_installed(reader) and is_installed(source):
                 result.append(Link(reader, source, named, *judged(reader, source, named, entry, summaries)))
     return result
 
@@ -379,11 +393,22 @@ def reported_links(summaries: list[dict]) -> list[Link]:
 def check_links() -> list[Link]:
     summaries = read_summaries()
     terminals, agents = terminals_link()
-    return [terminals, *saved_data_links(summaries), counts_link(summaries, agents), *reported_links(summaries)]
+    saved = saved_data_links(summaries)
+    if any(link.state == BROKEN for link in saved):
+        time.sleep(RECHECK_SECONDS)
+        saved = saved_data_links(read_summaries())
+    return [terminals, *saved, *counts_links(summaries, agents), *reported_links(summaries)]
 
 
 def title(link: Link) -> str:
     return f"{NAMES[link.tool]} reads {NAMES[link.source]}: {link.what}"
+
+
+def printable(text: str) -> str:
+    """One line the output can hold, whatever a report put in the text."""
+    line = " ".join("".join(char if char.isprintable() else " " for char in text).split())
+    encoding = sys.stdout.encoding or "utf-8"
+    return line.encode(encoding, "replace").decode(encoding)
 
 
 def main() -> int:
@@ -394,9 +419,10 @@ def main() -> int:
     if args.json:
         print(json.dumps({"links": [asdict(link) for link in links]}, indent=2))
     else:
-        width = max(len(title(link)) for link in links)
-        for link in links:
-            print(f"{link.state:<13}  {title(link):<{width}}  {' '.join(link.detail.split())}")
+        titles = [printable(title(link)) for link in links]
+        width = max(map(len, titles))
+        for link, name in zip(links, titles):
+            print(f"{link.state:<13}  {name:<{width}}  {printable(link.detail)}")
     return 1 if any(link.state == BROKEN for link in links) else 0
 
 

@@ -11,6 +11,8 @@ from pathlib import Path
 from tests.helpers import COORD_SCRIPTS, Sandbox
 
 SESSIONS = ("s1", "s2", "s3", "s4")
+STORE = ".claude/plugins/store/inbox_inbox-1.json"
+SUMMARY = ".local/state/inbox/summaries/claude-code-{}.json"
 
 
 class TestLinkCheck(unittest.TestCase):
@@ -75,7 +77,7 @@ class TestLinkCheck(unittest.TestCase):
         self.assertEqual(links["coordinator", "herdr", "terminals"]["state"], "works")
         self.assertEqual(links["coordinator", "inbox", "saved questions and tasks"]["state"], "works")
         self.assertEqual(links["coordinator", "inbox", "saved findings"]["state"], "works")
-        self.assertEqual(links["coordinator", "inbox", "counts on terminals"]["state"], "works")
+        self.assertEqual(links["coordinator", "inbox", "question counts on terminals"]["state"], "works")
         self.assertEqual(links["vignette", "inbox", "session goals"]["state"], "works")
         self.assertEqual(links["inbox", "herdr", "terminals"]["state"], "not known")
 
@@ -104,6 +106,60 @@ class TestLinkCheck(unittest.TestCase):
         self.assertEqual(link["state"], "broken")
         self.assertIn("Vignette", link["detail"])
         self.assertIn("Inbox", link["detail"])
+
+    def change(self, relative: str, change):
+        value = json.loads((self.home / relative).read_text())
+        change(value)
+        self.write_json(relative, value)
+
+    def rename_saved_ask(self, saved_store: dict, sessions):
+        for session in sessions:
+            saved_store[f"s:{session}"]["ledger"]["items"] = [{"kind": "ask", "prompt": "Which one?"}]
+
+    def test_one_running_session_coordinator_cannot_read_breaks_the_link_beside_ended_ones_it_can(self):
+        self.install_tools()
+        self.change(STORE, lambda store: store.update({"s:ended": json.loads(json.dumps(store["s:s1"]))}))
+        self.change(STORE, lambda store: self.rename_saved_ask(store, ["s1"]))
+        code, links = self.check()
+        self.assertEqual(code, 1)
+        link = links["coordinator", "inbox", "saved questions and tasks"]
+        self.assertEqual(link["state"], "broken")
+        self.assertIn("1 of 4", link["detail"])
+
+    def test_a_running_session_saved_without_a_findings_field_breaks_the_findings_link(self):
+        self.install_tools()
+        self.change(STORE, lambda store: store["s:s1"]["ledger"].pop("findings"))
+        for session in SESSIONS:
+            self.change(SUMMARY.format(session), lambda summary: summary.update(findings=[]))
+        code, links = self.check()
+        self.assertEqual(code, 1)
+        self.assertEqual(links["coordinator", "inbox", "saved findings"]["state"], "broken")
+
+    def test_a_current_report_is_believed_over_what_the_summaries_look_like(self):
+        self.install_tools(goal_field="aim")
+        self.report(found=3)
+        code, links = self.check()
+        self.assertEqual(code, 0, links)
+        self.assertEqual(links["vignette", "inbox", "session goals"]["state"], "works")
+
+    def test_too_few_agents_without_a_status_or_session_to_tell_reads_not_known(self):
+        self.install_tools()
+        terminal = {"address": "t0", "agent": "claude-code"}
+        got = {"address": "t0", "foreground": {}, "labels": {}}
+        self.sb.write_stub("hc", f"if [ $1 = ls ]; then echo '{json.dumps({'terminals': [terminal]})}'; "
+                                 f"else echo '{json.dumps(got)}'; fi")
+        self.assertEqual(self.check()[1]["coordinator", "herdr", "terminals"]["state"], "not known")
+
+    def test_a_reader_that_reports_a_failure_is_broken_and_says_why(self):
+        self.install_tools()
+        self.write_json(".local/state/vignette/links.json", {"format": 1, "links": [
+            {"with": "inbox", "what": "session goals", "state": "failed", "why": "bad file",
+             "at": "2999-01-01T00:00:00Z"}]})
+        code, links = self.check()
+        self.assertEqual(code, 1)
+        link = links["vignette", "inbox", "session goals"]
+        self.assertEqual(link["state"], "broken")
+        self.assertIn("bad file", link["detail"])
 
     def test_a_report_that_found_nothing_is_broken_only_when_current_and_the_reader_had_entries(self):
         self.install_tools()
