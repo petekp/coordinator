@@ -181,11 +181,11 @@ reads half of it.
   `warning` or `critical`. A slot's `kind` is `vm`, `chrome`, `gpu` or
   `xcodebuild`.
 - A row counts headless Chrome, virtual machines, graphics tests and Xcode
-  builds, in that order. The icon and number brighten when none is left.
+  builds, in that order. The number turns yellow when none is left.
 - Before those, a row shows its warnings: a `busy` machine's processor, then
   the first of `problems`. A problem's `kind` is `battery`, `disk`,
   `memory_pressure` or a word of your own. The first three show as an icon
-  with a value, in yellow or red. A word of your own shows the problem's
+  with its value in yellow or red. A word of your own shows the problem's
   `text`. With nothing else to show, a row says "Room".
 - A narrow row drops slot counts from the end. Its tooltip says everything in
   words.
