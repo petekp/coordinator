@@ -142,6 +142,15 @@ class TestLineInCapCheck(SlotSandbox):
         self.assertEqual(answer.returncode, 0, answer.stdout + answer.stderr)
         self.assertIn("a2 settled moments ago and keeps its slot for you", answer.stdout)
 
+    def test_a_send_still_being_delivered_keeps_its_slot_until_it_arrives(self):
+        self.set_terminals(make_terminal("t2", "a1", "alpha", "working"), make_terminal("t3", "a2", "alpha", "idle"))
+        send = dict(coordinator="coordinator-alpha", to="a2", delegate="a2")
+        past_the_hold = slot_queue.HOLD_SECONDS + 30
+        self.write_log(dict(send, decision="allowed", adds=True, sending=True, at=at(past_the_hold)))
+        self.assertEqual(self.cap("--domain", "beta", "--starting", "b1").returncode, 1)
+        self.write_log(dict(send, decision="sent", sent=True, at=at(past_the_hold - 1)))
+        self.assertEqual(self.cap("--domain", "beta", "--starting", "b1").returncode, 0)
+
     def test_two_checks_at_once_for_one_slot_allow_one(self):
         self.set_terminals(make_terminal("t2", "a1", "alpha", "working"))
         runs = [subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\n%s"

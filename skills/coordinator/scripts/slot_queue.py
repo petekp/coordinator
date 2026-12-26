@@ -25,8 +25,10 @@ max_working_delegates, or while no watcher can wake it: none runs on
 
 Free slots are max_global_working_delegates minus the delegates working and
 the slots held. A start or send that was allowed holds a slot until its
-delegate shows working, for at most HOLD_SECONDS. A delegate that settled
-less than HOLD_SECONDS ago holds its slot for a send from its own coordinator.
+delegate shows working, for at most HOLD_SECONDS. A send that is still being
+delivered holds its slot for up to fleet.SEND_TIMEOUT_SECONDS. A delegate that
+settled less than HOLD_SECONDS ago holds its slot for a send from its own
+coordinator.
 
 --order writes <state_dir>/slot-order.json. Waiting domains it does not name
 follow, by place.
@@ -215,14 +217,17 @@ class Slots:
         self.held: dict[str, dict] = {}
         for entry in entries:
             name = entry.get("delegate")
-            if not name or now - entry["at"] >= HOLD_SECONDS:
+            if not name:
                 continue
+            age = now - entry["at"]
             agent = fleet.find_agent(herd.agents, name)
             key = agent["address"] if agent else name
-            if entry.get("decision") == "allowed" and key not in working:
+            hold = fleet.SEND_TIMEOUT_SECONDS if entry.get("sending") else HOLD_SECONDS
+            was_delivered_long_ago = entry.get("sent") is True and age >= HOLD_SECONDS
+            if entry.get("decision") == "allowed" and key not in working and age < hold:
                 self.held[key] = dict(domain=domain_of(entry), name=agent_name(agent) if agent else name, since=entry["at"],
                                       reason="send allowed" if entry.get("to") else "start allowed", unattributed=False)
-            elif entry.get("decision") == "sent" and entry.get("sent") is False:
+            elif entry.get("decision") == "sent" and (entry.get("sent") is False or was_delivered_long_ago):
                 self.held.pop(key, None)
         for agent in counted:
             since = agent.get("status_since")

@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 
-COMMAND_TIMEOUT_SECONDS = 60
+import fleet
 
 
 def started_with_trailing_ampersand():
@@ -29,6 +29,6 @@ def tell_owner_it_stopped(owner):
     print(message, file=sys.stderr, flush=True)
     if owner:
         try:
-            subprocess.run(["hc", "send", owner, message], capture_output=True, timeout=COMMAND_TIMEOUT_SECONDS)
+            subprocess.run(["hc", "send", owner, message], capture_output=True, timeout=fleet.SEND_TIMEOUT_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             pass
