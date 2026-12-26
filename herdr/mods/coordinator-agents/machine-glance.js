@@ -1,8 +1,8 @@
 // What the projects list says about each machine, worked out from a snapshot another program writes
 // about once a minute. The repo's README.md lists the snapshot's fields. Pure: it reads nothing from the app itself.
 
-import { firstRed, isUnread, readings, ringTone } from "./machine-readings.js";
-import { fullSlots, slotRows } from "./machine-slots.js";
+import { firstRed, isUnread, problemRing, readings } from "./machine-readings.js";
+import { slotRows, takenSlots } from "./machine-slots.js";
 
 const VERSION = 1;
 const MINUTE_MS = 60000;
@@ -33,7 +33,7 @@ const isMachine = objectWith({
     kind: isText,
     total: isNumberOrMissing,
     free: isNumberOrMissing,
-    holders: listOf(objectWith({ terminal: isTextOrMissing, label: isTextOrMissing })),
+    holders: listOf(objectWith({ terminal: isTextOrMissing, label: isTextOrMissing, folder: isTextOrMissing })),
   })),
   top: listOf(objectWith({ terminal: isTextOrMissing, name: isTextOrMissing, cores: isNumberOrMissing, memory_gb: isNumberOrMissing })),
 });
@@ -58,10 +58,29 @@ export function parseHerdrNames(text) {
 const minutesSince = (time, now) => Math.max(1, Math.floor((now - Date.parse(time)) / MINUTE_MS));
 const inWords = (minutes) => (minutes === 1 ? "1 minute" : `${minutes} minutes`);
 
-// What a machine's row says: one or two `parts`, each with a tone. `isCurrent` is false when the
-// values are from an earlier time, and `about` then says why in full. `projectOf` gives the project
-// of a terminal in the snapshot, or null.
-export function machineStatus(snapshot, machine, now, projectOf) {
+// A reading as the row shows it: its ring's icon and value, in the ring's color.
+const shownAs = ({ icon, value, tone }, text) => ({ icon, value, tone, text });
+
+function busyPart(machine) {
+  const [processor] = readings(machine);
+  return processor.tone === "unread" ? { text: "Busy", tone: "watch" } : shownAs(processor, processor.about);
+}
+
+// The first listed problem, or else the first red ring.
+function problemPart(machine) {
+  const problem = machine.problems?.[0];
+  if (problem) {
+    const ring = problemRing(machine, problem);
+    return ring ? shownAs(ring, problem.text) : { text: problem.text, tone: "watch" };
+  }
+  const red = firstRed(machine);
+  return red ? shownAs(red, red.inWords) : null;
+}
+
+// What a machine's row says, as `parts` with a tone each: warnings, then each kind of slot with some
+// taken. A part with an `icon` shows it with its `value`, and `text` says it in the tooltip.
+// `isCurrent` is false when the values are from an earlier time, and `about` then says why in full.
+export function machineStatus(snapshot, machine, now) {
   const isOld = now - Date.parse(snapshot.written_at) > OLD_AFTER_MS;
   if (isOld) {
     const minutes = minutesSince(snapshot.written_at, now);
@@ -76,13 +95,10 @@ export function machineStatus(snapshot, machine, now, projectOf) {
       about: minutes ? `No answer for ${inWords(minutes)}` : "No answer",
     };
   }
-  const busy = machine.busy ? [{ text: "Busy", tone: "busy" }] : [];
-  const problem = machine.problems?.[0];
-  if (problem) return { isCurrent: true, parts: [...busy, { text: problem.text, tone: ringTone(machine, problem) ?? "watch" }] };
-  const red = firstRed(machine);
-  if (red) return { isCurrent: true, parts: [...busy, { text: red, tone: "bad" }] };
-  const nothingElse = isUnread(machine) ? "Not read" : "Room";
-  return { isCurrent: true, parts: busy.length ? busy : [{ text: nothingElse, ...fullSlots(machine, projectOf), tone: "quiet" }] };
+  const warnings = [machine.busy ? busyPart(machine) : null, problemPart(machine)].filter(Boolean);
+  const parts = [...warnings, ...takenSlots(machine)];
+  const nothingElse = { text: isUnread(machine) ? "Not read" : "Room", tone: "quiet" };
+  return { isCurrent: true, parts: parts.length ? parts : [nothingElse] };
 }
 
 // A terminal's address as this computer's Herdr writes it. `herdrNames` maps a machine's id in the
@@ -141,16 +157,16 @@ function lastReadings(machine) {
 
 // What a machine's open details show. A machine with no current reading keeps its last readings. Its
 // slots and top list are left out, since they say what was running then.
-export function machineDetails(snapshot, machine, now, projectOf) {
-  const status = machineStatus(snapshot, machine, now, projectOf);
+export function machineDetails(snapshot, machine, now, projectOf, projectAt = () => null) {
+  const status = machineStatus(snapshot, machine, now);
   const read = machine.read_at ? whenRead(machine.read_at, now) : null;
   return {
     name: machine.name,
     status,
     read,
-    problems: (machine.problems ?? []).filter((p) => !ringTone(machine, p)).map((p) => ({ text: p.text, tone: status.isCurrent ? "watch" : "quiet" })),
+    problems: (machine.problems ?? []).filter((p) => !problemRing(machine, p)).map((p) => ({ text: p.text, tone: status.isCurrent ? "watch" : "quiet" })),
     rings: status.isCurrent ? readings(machine) : lastReadings(machine),
-    slots: status.isCurrent ? slotRows(machine, projectOf) : [],
+    slots: status.isCurrent ? slotRows(machine, projectOf, projectAt) : [],
     top: status.isCurrent ? topRows(machine, projectOf) : [],
   };
 }

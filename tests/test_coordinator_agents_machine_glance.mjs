@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { fitted } from "../herdr/mods/coordinator-agents/machine-slots.js";
+import { fitted, folderProject } from "../herdr/mods/coordinator-agents/machine-slots.js";
 import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnapshot } from "../herdr/mods/coordinator-agents/machine-glance.js";
 
 const MODULES = {
@@ -45,7 +45,10 @@ const NOW = Date.parse("2026-03-04T15:41:30-08:00");
 const minutesAgo = (minutes) => new Date(NOW - minutes * 60000).toISOString();
 const slot = (kind, total, free) => ({ kind, total, free, holders: total === null ? null : [] });
 const taken = (kind, ...terminals) => ({ kind, total: terminals.length, free: 0, holders: terminals.map((terminal) => ({ terminal, label: `task-${terminal}` })) });
-const PROJECTS = { b: { id: "s1", name: "Bakery", nodes: [] }, l: { id: "s2", name: "Lighthouse", nodes: [] } };
+const PROJECTS = {
+  b: { id: "s1", name: "Bakery", folder: "/home/ana/Code/bakery", nodes: [] },
+  l: { id: "s2", name: "Lighthouse", folder: "/home/ana/Code/lighthouse", nodes: [] },
+};
 const projectOf = (address) => PROJECTS[address.split("/")[1]?.[0]] ?? null;
 
 function reading(machine = {}, { writtenAgo = 0 } = {}) {
@@ -55,45 +58,41 @@ function reading(machine = {}, { writtenAgo = 0 } = {}) {
 
 function rowSays(machine, options) {
   const snapshot = reading({ cpu_percent: 40, ...machine }, options);
-  return machineStatus(snapshot, snapshot.machines[0], NOW, projectOf).parts.map((p) => p.text).join(" · ");
+  return machineStatus(snapshot, snapshot.machines[0], NOW).parts.map((p) => p.text).join(" · ");
 }
 
 function detailsOf(machine) {
   const snapshot = reading(machine);
-  return machineDetails(snapshot, snapshot.machines[0], NOW, projectOf);
+  return machineDetails(snapshot, snapshot.machines[0], NOW, projectOf, (folder) => folderProject(Object.values(PROJECTS), folder));
 }
 
 const battery = { kind: "battery", text: "On battery, 78%" };
 const swap = { kind: "swap", text: "Swap at 21 GB" };
 const lowBattery = { power: { source: "battery", percent: 22, charging: false } };
 const nothingRead = { cpu_percent: null, memory_pressure: null, disk_available_gb: null, power: null };
-const noVM = [slot("vm", 1, 0), slot("chrome", 3, 1)];
-const noneFree = [slot("vm", 1, 0), slot("chrome", 3, 0)];
+const noVM = [slot("vm", 1, 0), slot("chrome", 3, 3)];
+const inUse = [slot("xcodebuild", 1, 0), slot("gpu", 1, 0), slot("vm", 1, 0), slot("chrome", 3, 1)];
+const ONE_VM = "the only VM taken";
+const ALL_FOUR = `2 of 3 headless Chromes taken · ${ONE_VM} · the only graphics test slot taken · the only Xcode build slot taken`;
 
 const ROWS = [
   ["Room", {}],
   ["Room", { slots: [slot("vm", null, null), slot("chrome", null, null)] }],
-  ["Room", { slots: [slot("gpu", 1, 0), slot("xcodebuild", 1, 0)] }],
+  ["Room", { slots: [slot("printer", 1, 0)] }],
   ["Room", { slots: null, problems: null, busy: null }],
-  ["No VM free", { slots: noVM }],
-  ["No VM or Chrome free", { slots: noneFree }],
-  ["Bakery has the VM", { slots: [taken("vm", "studio/b1")] }],
-  ["Bakery has every VM", { slots: [taken("vm", "studio/b1", "studio/b2")] }],
-  ["Bakery has every VM", { slots: [taken("vm", ...Array(8).fill("studio/b1"))] }],
-  ["No VM free", { slots: [taken("vm", "studio/b1", "studio/l1")] }],
-  ["No VM free", { slots: [taken("vm", "studio/x1")] }],
-  ["No VM or Chrome free", { slots: [taken("vm", "studio/b1"), taken("chrome", "studio/b2")] }],
-  ["Busy", { busy: true, slots: noVM }],
-  ["On battery, 78%", { problems: [battery, swap], slots: noVM }],
-  ["Busy · On battery, 78%", { busy: true, problems: [battery] }],
-  ["Battery 22%", { ...lowBattery, slots: noVM }],
+  [ALL_FOUR, { slots: inUse }],
+  ["2 of 2 VMs taken", { slots: [slot("vm", 1, 0), slot("vm", 1, 0)] }],
+  ["Busy, 40% in use", { busy: true }],
+  [`Busy · ${ONE_VM}`, { busy: true, cpu_percent: null, slots: noVM }],
+  [`On battery, 78% · ${ONE_VM}`, { problems: [battery, swap], slots: noVM }],
+  ["Busy, 40% in use · On battery, 78%", { busy: true, problems: [battery] }],
+  [`Battery 22% · ${ONE_VM}`, { ...lowBattery, slots: noVM }],
   ["Memory very short", { ...lowBattery, memory_pressure: "critical" }],
-  ["Busy · Battery 22%", { ...lowBattery, busy: true }],
   ["Swap at 21 GB", { ...lowBattery, problems: [swap] }],
   ["Not read", nothingRead],
   ["Room", { ...nothingRead, memory_pressure: "normal" }],
-  ["No VM free", { ...nothingRead, slots: noVM }],
-  ["No answer for 15 min", { reach: "no_answer", read_at: minutesAgo(15.5), busy: true, problems: [battery] }],
+  [ONE_VM, { ...nothingRead, slots: noVM }],
+  ["No answer for 15 min", { reach: "no_answer", read_at: minutesAgo(15.5), busy: true, problems: [battery], slots: noVM }],
   ["No answer", { reach: "no_answer", read_at: null }],
   ["Away", { reach: "away", read_at: minutesAgo(600), busy: true, problems: [battery] }],
 ];
@@ -102,7 +101,7 @@ for (const [words, machine] of ROWS) {
 }
 
 test("every row says how old the reading is once the file is over 5 minutes old", () => {
-  assert.equal(rowSays({ busy: true }, { writtenAgo: 5 }), "Busy");
+  assert.equal(rowSays({ busy: true }, { writtenAgo: 5 }), "Busy, 40% in use");
   assert.equal(rowSays({ busy: true, problems: [battery] }, { writtenAgo: 12.5 }), "No reading for 12 min");
   assert.equal(rowSays({ reach: "away" }, { writtenAgo: 12.5 }), "No reading for 12 min");
 });
@@ -141,23 +140,60 @@ for (const [name, tone, value, percent, machine] of RINGS) {
   });
 }
 
-test("a row's words have the color of the ring they stand for, yellow for a problem with no ring, and none otherwise", () => {
-  const toneOf = (machine) => detailsOf(machine).status.parts.at(-1).tone;
-  assert.equal(toneOf({ problems: [diskLow], disk_available_gb: 49 }), "bad");
-  assert.equal(toneOf({ problems: [battery], power: { source: "battery", percent: 78, charging: false } }), "watch");
-  assert.equal(toneOf({ problems: [swap] }), "watch");
-  assert.equal(toneOf(lowBattery), "bad");
-  assert.equal(toneOf({ memory_pressure: "critical" }), "bad");
-  assert.equal(toneOf(nothingRead), "quiet");
+test("a warning with a ring shows the ring's icon, value and color, and one without keeps its words in yellow", () => {
+  const warningOf = (machine) => {
+    const [{ icon, value, tone }] = detailsOf(machine).status.parts;
+    return [icon, value, tone];
+  };
+  const onBattery = { source: "battery", percent: 49, charging: false };
+  assert.deepEqual(warningOf({ problems: [diskLow], disk_available_gb: 49 }), ["disk", "49 GB", "bad"]);
+  assert.deepEqual(warningOf({ problems: [battery], power: onBattery }), ["battery", "49%", "watch"]);
+  assert.deepEqual(warningOf(lowBattery), ["battery", "22%", "bad"]);
+  assert.deepEqual(warningOf({ memory_pressure: "critical" }), ["memory", "Very short", "bad"]);
+  assert.deepEqual(warningOf({ busy: true, cpu_percent: 92 }), ["processor", "92%", "watch"]);
+  assert.deepEqual(warningOf({ busy: true, cpu_percent: null }), [undefined, undefined, "watch"]);
+  assert.deepEqual(warningOf({ problems: [swap] }), [undefined, undefined, "watch"]);
+  assert.deepEqual(warningOf(nothingRead), [undefined, undefined, "quiet"]);
 });
 
-test("a row drops its icons before any word", () => {
-  const said = { text: "Bakery has the VM", shortText: "No VM free", holders: [{ project: PROJECTS.b, name: "Bakery" }] };
+test("a row counts each kind of slot in use, in a fixed order, and marks a full one", () => {
+  const { parts } = detailsOf({ slots: inUse }).status;
+  assert.deepEqual(parts.map((p) => [p.icon, p.value, p.tone]), [["chrome", "2", "quiet"], ["vm", "1", "strong"], ["gpu", "1", "strong"], ["xcodebuild", "1", "strong"]]);
+});
+
+test("a narrow row keeps its warnings and drops slot kinds from the end", () => {
+  const { parts } = detailsOf({ ...lowBattery, busy: true, cpu_percent: 92, slots: inUse }).status;
   const shown = (room) => {
-    const { text, holders, isNamed } = fitted(said, room);
-    return [text, holders.length, isNamed];
+    const row = fitted(parts, room);
+    return [row.shown.map((p) => p.icon).join(" "), row.isCramped];
   };
-  assert.deepEqual([300, 120, 95, 75].map(shown), [["Bakery has the VM", 1, true], ["Bakery has the VM", 0, true], ["No VM free", 1, false], ["No VM free", 0, false]]);
+  assert.deepEqual([400, 150, 104, 60, 20].map(shown), [
+    ["processor battery chrome vm gpu xcodebuild", false],
+    ["processor battery chrome", false],
+    ["processor battery", false],
+    ["battery", false],
+    ["battery", true],
+  ]);
+});
+
+test("a job's folder belongs to the deepest project that holds it or its worktrees", () => {
+  const projects = ["/home/ana/Code", "/home/ana/Code/bakery", "/home/ana/Code/bakery/site", null, ""].map((folder) => ({ folder }));
+  const found = (folder) => folderProject(projects, folder)?.folder ?? null;
+  assert.equal(found("/home/ana/Code/bakery"), "/home/ana/Code/bakery");
+  assert.equal(found("/home/ana/Code/bakery/site/src"), "/home/ana/Code/bakery/site");
+  assert.equal(found("/home/ana/Code/worktrees/bakery/timer"), "/home/ana/Code/bakery");
+  assert.equal(found("/home/ana/Code/bakery-old"), "/home/ana/Code");
+  assert.equal(found("/home/ben/Code/bakery"), null);
+});
+
+test("a slot holder with no terminal is named by the project its folder is in, or keeps its label", () => {
+  const holders = [
+    { terminal: null, label: "xcodebuild", folder: "/home/ana/Code/worktrees/bakery/timer" },
+    { terminal: "studio/x7", label: "nightly", folder: "/home/ana/Code/lighthouse" },
+    { terminal: null, label: "other", folder: "/srv/elsewhere" },
+  ];
+  const [row] = detailsOf({ slots: [{ kind: "xcodebuild", total: 3, free: 0, holders }] }).slots;
+  assert.deepEqual(row.holders.map((h) => [h.about, h.project?.id ?? null]), [["Bakery: xcodebuild", "s1"], ["Lighthouse: nightly", "s2"], ["other", null]]);
 });
 
 test("details name a terminal's project, and add up one project's terminals", () => {
@@ -220,6 +256,7 @@ const MALFORMED = [
   ["a null slot", textOf({ slots: [null] })],
   ["a slot with no kind", textOf({ slots: [{ total: 1, free: 1, holders: [] }] })],
   ["a null holder", textOf({ slots: [{ kind: "vm", total: 1, free: 0, holders: [null] }] })],
+  ["a holder folder that is not text", textOf({ slots: [{ kind: "gpu", total: 1, free: 0, holders: [{ folder: 4 }] }] })],
   ["a null top entry", textOf({ top: [null] })],
   ["a disk size in words", textOf({ disk_total_gb: "big" })],
   ["a core count in words", textOf({ top: [{ name: "Browser", cores: "two", memory_gb: 1 }] })],
@@ -269,7 +306,7 @@ test("malformed files keep the last reading, and a corrected file replaces it", 
   strip.toggle("studio", cx);
   assert.ok(words().includes("Unknown session"));
   await write({ [SNAPSHOT_FILE]: now({ slots: [taken("vm", "studio/x1")] }) });
-  assert.deepEqual(words().slice(0, 3), ["Studio", "No VM free", "T"]);
+  assert.deepEqual(words().slice(0, 2), ["Studio", "1"]);
 });
 
 test("a redraw that fails gives no rows instead of throwing", (t) => {
