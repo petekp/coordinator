@@ -158,7 +158,7 @@ test("a warning with a ring shows the ring's icon, value and color, and one with
 
 test("a row counts each kind of slot in use, in a fixed order, and marks a full one", () => {
   const { parts } = detailsOf({ slots: inUse }).status;
-  assert.deepEqual(parts.map((p) => [p.icon, p.value, p.tone]), [["chrome", "2", "quiet"], ["vm", "1", "strong"], ["gpu", "1", "strong"], ["xcodebuild", "1", "strong"]]);
+  assert.deepEqual(parts.map((p) => [p.icon, p.value, p.tone]), [["chrome", "2", "quiet"], ["vm", "1", "watch"], ["gpu", "1", "watch"], ["xcodebuild", "1", "watch"]]);
 });
 
 test("a narrow row keeps its warnings and drops slot kinds from the end", () => {

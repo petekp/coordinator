@@ -62,11 +62,11 @@ export function ring(colors, { name, icon, value, label, about, percent, tone })
     .child(div().text_size(11).text_color(colors.quiet).child(label));
 }
 
-// One part of a row: words, or an icon with its number. Words alone may be cut short.
+// One part of a row: words, or an icon with its number. Only the number takes the tone's color. Words alone may be cut short.
 export function rowMark(colors, { text, tone, icon, value, isSlot }) {
   if (!icon) return div().min_w(0).truncate().text_color(colors[tone]).child(text);
   return h_flex().flex_none().items_center().gap(isSlot ? SLOT_ICON_GAP : READING_ICON_GAP).text_color(colors[tone])
-    .child(svg(iconFile(icon)).size(ROW_ICON).flex_none().text_color(colors[tone]))
+    .child(svg(iconFile(icon)).size(ROW_ICON).flex_none().text_color(colors.quiet))
     .child(value);
 }
 

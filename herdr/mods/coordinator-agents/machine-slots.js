@@ -50,7 +50,7 @@ export function takenSlots(machine) {
     const taken = sumOf(slots, (s) => s.total - s.free);
     if (taken <= 0) return [];
     const text = total === 1 ? `the only ${noun} taken` : `${taken} of ${total} ${noun}s taken`;
-    return [{ isSlot: true, icon: kind, value: String(taken), text, tone: taken >= total ? "strong" : "quiet" }];
+    return [{ isSlot: true, icon: kind, value: String(taken), text, tone: taken >= total ? "watch" : "quiet" }];
   });
 }
 
