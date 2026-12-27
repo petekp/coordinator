@@ -144,6 +144,13 @@ layout, and shows a dot when one exists. Clicking the dot gives you a
 line to paste to your agent, which updates the files you haven't edited and
 asks about the rest. The agent asks at install whether to keep the check.
 
+### Message a session from another app
+
+In the projects list, right-click a session and choose "Copy message command".
+Paste the result into an agent in another app on the same computer, such as
+Antigravity. The agent can then message that session with `hc send`. A session
+in Herdr can't answer an agent outside it.
+
 ### Show your machines under the projects list
 
 The `coordinator-agents` mod can also draw the sidebar as a list of
