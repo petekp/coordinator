@@ -75,15 +75,17 @@ export class RowMenu {
   }
 
   action(t, id, icon, label, act) {
-    return item(t, { id, icon: menuIcon(t, icon), label, click: (_e, cx) => { closeMenu(); act(cx); } });
+    return item(t, { id, icon: menuIcon(t, icon), label, click: () => { closeMenu(); act(); } });
   }
 
   copyItems(t) {
     if (!this.menu.terminal) return [];
-    return [this.action(t, "copy-message-command", "terminal", "Copy message command", (cx) => {
+    const copy = (_e, cx) => {
       cx.write_to_clipboard(messageCommand(this.menu));
+      closeMenu();
       notify({ title: "Copied", body: `Paste it into an agent in another app to let it message ${this.menu.session}.` });
-    })];
+    };
+    return [item(t, { id: "copy-message-command", icon: menuIcon(t, "terminal"), label: "Copy message command", click: copy })];
   }
 
   command(t, id, icon, label, command, args) {
