@@ -1,6 +1,6 @@
-// A row's right-click menu in the projects list: rename, recolor, close, and "Make lead".
+// A row's right-click menu in the projects list: rename, recolor, close, "Make lead" and "Copy message command".
 
-import { hc, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { hc, notify, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
 import { openIconMenu } from "./icon-menu.js";
 import { COUNT, LABEL, indexOf, palette } from "./colors.js";
 import { FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, SWATCH_HEIGHT, closeMenu, heading, item, menuFrame, menuIcon, rule, swatches } from "./menu-parts.js";
@@ -24,7 +24,7 @@ export function openRowMenu({ project, node, depth }) {
   const colors = isLead ? PALETTE.length : terminal ? COUNT : 0;
   openOverlay({
     mod: "coordinator-agents", kind: "popup", at: "pointer", width: WIDTH,
-    height: FRAME_HEIGHT + (2 + (hasExtraItem ? 1 : 0) + (isLead ? 1 : 0)) * ITEM_HEIGHT + (colors ? colorsHeight(colors) : 0)
+    height: FRAME_HEIGHT + (2 + (hasExtraItem ? 1 : 0) + (isLead ? 1 : 0) + (terminal ? 1 : 0)) * ITEM_HEIGHT + (colors ? colorsHeight(colors) : 0)
       + (hasLeadItems ? HEADING_HEIGHT + 2 * ITEM_HEIGHT + RULE_HEIGHT : 0),
     props: { view: "projects", menu: {
       kind: "row", isLead, space: project.id, name: project.name, isNamed: project.named, tab: node.tab, pane: node.pane,
@@ -59,6 +59,12 @@ function closeSession(menu) {
   else run("tab.close", { id: place.tab });
 }
 
+// What an agent in another app needs to message the session. It names itself because `hc` adds the
+// sender only for a session in Herdr.
+const messageCommand = ({ session, terminal }) => `To send a message to "${session}", a session in Herdr, run this in a terminal on the same Mac:
+
+hc send ${terminal} 'From <your app>: <your message>'`;
+
 export class RowMenu {
   constructor(menu) {
     this.menu = menu;
@@ -69,7 +75,15 @@ export class RowMenu {
   }
 
   action(t, id, icon, label, act) {
-    return item(t, { id, icon: menuIcon(t, icon), label, click: () => { closeMenu(); act(); } });
+    return item(t, { id, icon: menuIcon(t, icon), label, click: (_e, cx) => { closeMenu(); act(cx); } });
+  }
+
+  copyItems(t) {
+    if (!this.menu.terminal) return [];
+    return [this.action(t, "copy-message-command", "terminal", "Copy message command", (cx) => {
+      cx.write_to_clipboard(messageCommand(this.menu));
+      notify({ title: "Copied", body: `Paste it into an agent in another app to let it message ${this.menu.session}.` });
+    })];
   }
 
   command(t, id, icon, label, command, args) {
@@ -83,12 +97,14 @@ export class RowMenu {
       this.command(t, "rename", "square-pen", "Rename project", "space.rename", { id: space }),
       ...(isNamed ? [] : [this.command(t, "keep-name", "check", `Keep the name ${name}`, "space.rename", { id: space, name })]),
       this.action(t, "icon", "square", "Icon…", () => openIconMenu({ space, name })),
+      ...(hasLeadItems ? [] : this.copyItems(t)),
       heading(t, "Color"),
       swatches(t, PALETTE.map((key) => t[key].slice(0, 7)), PALETTE.indexOf(colors[space]), (i) => setShared("space.colors", { ...shared("space.colors"), [space]: PALETTE[i] })),
       rule(t),
       ...(hasLeadItems ? [
         heading(t, session),
         this.action(t, "rename-session", "square-pen", "Rename session", () => renameSession(this.menu)),
+        ...this.copyItems(t),
         this.action(t, "close-session", "x", "Close session", () => closeSession(this.menu)),
         rule(t),
       ] : []),
@@ -101,6 +117,7 @@ export class RowMenu {
     const color = indexOf(terminals().find((x) => x.address === terminal)?.labels?.[LABEL]);
     return [
       this.action(t, "rename", "square-pen", "Rename", () => renameSession(this.menu)),
+      ...this.copyItems(t),
       ...(this.menu.canLead ? [this.command(t, "make-lead", "layers", "Make lead", "tab.move", { id: tab, index: 1 })] : []),
       ...(terminal ? [heading(t, "Color"), swatches(t, palette(t), color, (i) => hc(["label", terminal, `${LABEL}=${i}`])), rule(t)] : []),
       this.action(t, "close", "x", "Close", () => closeSession(this.menu)),
