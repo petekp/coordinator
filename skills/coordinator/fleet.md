@@ -146,8 +146,8 @@ the tab and do not send again.
   default branch of a repo your domain owns ended in failure, timed out or
   did not start. Each failing run prints once, and a new failing run of a
   workflow that is still red prints again. A cancelled or skipped run
-  changes nothing, and only push, schedule and `workflow_dispatch` runs
-  count. On this line, find the failing job's log with
+  changes nothing, and only push and schedule runs count, not runs started
+  by hand. On this line, find the failing job's log with
   `gh run view <run id from the URL> -R <owner>/<repo> --log-failed`,
   then the commit or pull request that caused it. Send the fix to that pull
   request's delegate when one is live, or else start a fix delegate. Tell

@@ -86,7 +86,8 @@ class TestDefaultBranchLines(unittest.TestCase):
         self.assertEqual(self.poll(gh, {})[0], [])
 
     def test_runs_from_events_other_than_ci_and_other_branches_are_left_out(self):
-        gh = FakeActions({"example/app": [workflow_run(10, "failure", event="dynamic"),
+        gh = FakeActions({"example/app": [workflow_run(11, "failure", event="workflow_dispatch"),
+                                          workflow_run(10, "failure", event="dynamic"),
                                           workflow_run(9, "failure", event="pull_request"),
                                           workflow_run(8, "failure", branch="feature"),
                                           workflow_run(7, "success")]})

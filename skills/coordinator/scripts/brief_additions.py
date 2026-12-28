@@ -11,10 +11,13 @@ import watch_agents
 from check_error import CheckError
 
 BRIEF_TEMPLATE = Path(__file__).resolve().parent.parent / "brief.md"
+SHELL_COMMANDS_LINE_START = "Claude Code's permission check stops for the user's answer at a shell command"
 SHELL_COMMANDS_LINE = (
-    "Claude Code's permission check stops for the user's answer at a shell command it cannot fully parse, such as "
-    "`sh -c`, or `rm` on a variable or a glob. Run one literal command per shell call, and put a multi-step check "
-    "in a `.scratch/` script that you run with `sh <file>`."
+    f"{SHELL_COMMANDS_LINE_START} it cannot fully parse, such as `sh -c`, or `rm` on a variable or a glob. "
+    "Run one literal command per shell call, and put a multi-step check "
+    "in a `.scratch/` script that you run with `sh <file>`. The check also stops at `rm -r` on a folder your shell is "
+    "in: `cd` out of the folder in an earlier call. It stops at copying a subagent's `tasks/<id>.output` file too: "
+    "have the subagent return its text, and write the file yourself."
 )
 
 POINTS_ENTRY_START = "- each point:"
@@ -148,11 +151,12 @@ def add_points_request(brief: str) -> bool:
 
 
 def add_shell_commands_line(brief: str) -> bool:
-    """Add SHELL_COMMANDS_LINE to a brief that lacks it, before its Report heading or at its end. True when it did."""
+    """Add SHELL_COMMANDS_LINE to a brief without its opening words, before its Report heading or at its end. True when
+    it did."""
     path = Path(brief)
     with path.open(encoding="utf-8", newline="") as opened:
         text = opened.read()
-    if SHELL_COMMANDS_LINE in text:
+    if SHELL_COMMANDS_LINE_START in text:
         return False
     outside_code, closing_line = watch_agents.read_fences(text)
     report = next((number for number, (_, title) in watch_agents.headings_in(outside_code).items() if title == "report"),
