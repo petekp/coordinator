@@ -6,12 +6,12 @@ import socket
 import subprocess
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.helpers import COORD_SCRIPTS, Sandbox
 
 SESSIONS = ("s1", "s2", "s3", "s4")
-STORE = ".claude/plugins/store/inbox_inbox-1.json"
 SUMMARY = ".local/state/inbox/summaries/claude-code-{}.json"
 
 
@@ -33,21 +33,21 @@ class TestLinkCheck(unittest.TestCase):
         path.write_text(json.dumps(value))
         return path
 
-    def install_tools(self, items_field: str = "items", goal_field: str = "goal"):
-        self.write_json(".claude/plugins/installed_plugins.json", {"plugins": {"inbox@inbox": [{}]}})
-        ledger = {items_field: [{"kind": "ask", "ask": "Which one?"}], "findings": [{"title": "A slow query"}]}
-        self.write_json(".claude/plugins/store/inbox_inbox-1.json",
-                        {f"s:{session}": {"version": 1, "ledger": ledger} for session in SESSIONS})
+    def install_tools(self, goal_field: str = "goal", program: str = "claude",
+                      labels: dict[str, dict] | None = None):
+        self.write_json(".claude/plugins/installed_plugins.json", {"plugins": {"inbox@inbox": [
+            {"installPath": str(self.home / "inbox-plugin")}]}})
         for session in SESSIONS:
-            self.write_json(f".local/state/inbox/summaries/claude-code-{session}.json",
-                            {"format": 1, "client": "claude-code", "sessionId": session, goal_field: "Ship it",
-                             "asks": [{"kind": "question"}], "findings": [{}], "counts": {"needsYou": 1}})
+            self.write_json(SUMMARY.format(session), {
+                "format": 1, "client": "claude-code", "sessionId": session, goal_field: "Ship it",
+                "asks": [{"kind": "question", "title": "Which one?", "at": 1}],
+                "findings": [{"title": "A slow query", "at": 1}], "handedOff": []})
         self.write_json("Applications/Vignette.app/Contents/Info.plist", {})
         terminals = [dict(address=f"t{n}", agent="claude-code", state="live") for n, _ in enumerate(SESSIONS)]
         cases = []
         for listed, session in zip(terminals, SESSIONS):
-            got = dict(address=listed["address"], foreground={"argv": ["claude", "--resume", session]},
-                       labels={"inbox.needs-you": "1"}, status={"state": "idle"})
+            got = dict(address=listed["address"], foreground={"argv": [program, "--resume", session]},
+                       labels={"inbox.needs-you": "1", "inbox.findings": "1", **(labels or {}).get(session, {})}, status={"state": "idle"})
             cases.append(f"  'get {listed['address']}') echo '{json.dumps(got)}' ;;")
         self.sb.write_stub("hc", "\n".join(
             ['case "$1 $2" in', f"  'ls --json') echo '{json.dumps(dict(terminals=terminals))}' ;;", *cases, "esac"]))
@@ -81,6 +81,13 @@ class TestLinkCheck(unittest.TestCase):
         self.assertEqual(links["vignette", "inbox", "session goals"]["state"], "works")
         self.assertEqual(links["inbox", "herdr", "terminals"]["state"], "not known")
 
+    def test_counts_are_found_on_codex_terminals_whose_fleet_session_is_not_the_one_inbox_knows(self):
+        self.install_tools(program="codex", labels={
+            session: {"fleet.session": f"made-by-fleet-{session}", "inbox.session": session} for session in SESSIONS})
+        link = self.check()[1]["coordinator", "inbox", "question counts on terminals"]
+        self.assertEqual(link["state"], "works", link)
+        self.assertIn("4 of 4", link["detail"])
+
     def test_herdr_that_is_not_running_is_left_alone(self):
         self.install_tools()
         self.sb.write_stub("hc", f"touch {self.sb.root}/hc-ran")
@@ -90,13 +97,14 @@ class TestLinkCheck(unittest.TestCase):
         self.assertEqual(links["coordinator", "herdr", "terminals"]["state"], "not known")
         self.assertFalse((self.sb.root / "hc-ran").exists())
 
-    def test_a_renamed_field_in_what_inbox_saved_breaks_coordinators_link(self):
-        self.install_tools(items_field="entries")
+    def test_a_renamed_list_in_a_summary_breaks_coordinators_link(self):
+        self.install_tools()
+        self.change(lambda summary: summary.update(questions=summary.pop("asks")), "s1")
         code, links = self.check()
         self.assertEqual(code, 1)
         link = links["coordinator", "inbox", "saved questions and tasks"]
         self.assertEqual(link["state"], "broken")
-        self.assertIn("'items'", link["detail"])
+        self.assertIn("no asks list", link["detail"])
 
     def test_a_renamed_goal_field_breaks_vignettes_link_and_names_both_tools(self):
         self.install_tools(goal_field="aim")
@@ -107,58 +115,61 @@ class TestLinkCheck(unittest.TestCase):
         self.assertIn("Vignette", link["detail"])
         self.assertIn("Inbox", link["detail"])
 
-    def change(self, relative: str, change):
-        value = json.loads((self.home / relative).read_text())
-        change(value)
-        self.write_json(relative, value)
+    def change(self, change, *sessions):
+        for session in sessions or SESSIONS:
+            summary = json.loads((self.home / SUMMARY.format(session)).read_text())
+            change(summary)
+            self.write_json(SUMMARY.format(session), summary)
 
-    def test_how_many_running_sessions_it_takes_to_break_a_saved_data_link(self):
-        def unreadable(store):
-            store["s:s1"]["ledger"]["items"] = [{"kind": "ask", "prompt": "Which one?"}]
-
-        def no_findings_field(store):
-            store["s:s1"]["ledger"].pop("findings")
-
-        def absent(*sessions):
-            return lambda store: [store.pop(f"s:{session}") for session in sessions]
-
-        def empty(*sessions):
-            return lambda store: [store[f"s:{session}"]["ledger"].update(items=[]) for session in sessions]
-
-        def title_ending_in_none(store):
-            store["s:s1"]["ledger"]["findings"] = [{"title": "Timeout default: None"}]
-
-        def another_version(store):
-            for saved in store.values():
-                saved["version"] = 2
-
+    def test_what_a_saved_data_link_says_of_summaries_it_reads_in_part(self):
         questions, findings = "saved questions and tasks", "saved findings"
         cases = [
-            ("an item that cannot be read", unreadable, questions, "broken", "1 running session"),
-            ("an entry without the field", no_findings_field, findings, "broken", "no findings field"),
-            ("two absent entries", absent("s1", "s2"), questions, "works", "2 running sessions"),
-            ("three absent entries", absent("s1", "s2", "s3"), questions, "broken", "3 of 4"),
-            ("two empty lists", empty("s1", "s2"), questions, "works", "2 running sessions"),
-            ("three empty lists", empty("s1", "s2", "s3"), questions, "broken", "3 of 4"),
-            ("a title ending in None", title_ending_in_none, findings, "works", "4 running sessions"),
-            ("another saved version", another_version, questions, "broken", "version 2"),
+            ("no title", lambda s: s["asks"][0].pop("title"), ("s1",), questions, "broken", "1 running session"),
+            ("no list", lambda s: s.pop("findings"), ("s1",), findings, "broken", "no findings list"),
+            ("some empty lists", lambda s: s.update(asks=[]), ("s1", "s2"), questions, "works", "2 running sessions"),
+            ("only empty lists", lambda s: s.update(asks=[]), (), questions, "not known", "no running session"),
+            ("only a dialog", lambda s: s["asks"][0].update(kind="dialog"), (), questions, "not known", "no running session"),
+            ("one unknown format", lambda s: s.update(format=2), ("s1",), questions, "works", "skipped 1 session in format 2"),
+            ("only an unknown format", lambda s: s.update(format=2), (), questions, "broken", "format 2"),
+            ("an older Inbox", lambda s: s.pop("handedOff"), ("s1",), questions, "works", "not known in 1 session"),
         ]
-        for name, change, what, state, detail in cases:
+        for name, change, sessions, what, state, detail in cases:
             with self.subTest(name):
                 self.install_tools()
-                self.change(STORE, change)
+                self.change(change, *sessions)
                 link = self.check()[1]["coordinator", "inbox", what]
                 self.assertEqual(link["state"], state, link)
                 self.assertIn(detail, link["detail"])
 
-    def test_one_absent_entry_and_no_other_session_read_is_not_known(self):
+    def test_a_terminal_without_a_count_breaks_the_link_only_when_inbox_should_have_set_one(self):
+        what = "finding counts on terminals"
+        cases = [
+            ("open findings", lambda s: None, "broken"),
+            ("a stopped session", lambda s: s["asks"].append({"kind": "stop", "title": "Usage limit"}), "not known"),
+            ("no findings", lambda s: s.update(findings=[]), "not known"),
+            ("a finding the agent has", lambda s: s.update(
+                findings=[], handedOff=[{"kind": "finding", "title": "A slow query", "at": 1}]), "not known"),
+        ]
+        for name, change, state in cases:
+            with self.subTest(name):
+                self.install_tools()
+                hc = self.sb.bin_dir / "hc"
+                hc.write_text(hc.read_text().replace("inbox.findings", "inbox.found"))
+                self.change(change)
+                self.assertEqual(self.check()[1]["coordinator", "inbox", what]["state"], state)
+
+    def test_a_report_from_inbox_counts_for_two_hours(self):
         self.install_tools()
-        self.change(STORE, lambda store: store.pop("s:s1"))
-        for session in SESSIONS[1:]:
-            (self.home / SUMMARY.format(session)).unlink()
-        code, links = self.check()
-        self.assertEqual(code, 0, links)
-        self.assertEqual(links["coordinator", "inbox", "saved questions and tasks"]["state"], "not known")
+        now = datetime.now(timezone.utc)
+        for age, is_old in ((timedelta(minutes=110), False), (timedelta(minutes=130), True)):
+            with self.subTest(age=age):
+                self.write_json(".local/state/inbox/links.json", {"format": 1, "tool": "inbox", "links": [
+                    {"with": "herdr", "what": "terminals", "state": "read",
+                     "found": 4, "of": 4, "at": (now - age).isoformat()}]})
+                link = self.check()[1]["inbox", "herdr", "terminals"]
+                self.assertEqual("over two hours old" in link["detail"], is_old, link)
+                if is_old:
+                    self.assertEqual(link["state"], "not known")
 
     def test_herdr_terminals_without_the_fields_coordinator_reads_are_broken(self):
         self.install_tools()

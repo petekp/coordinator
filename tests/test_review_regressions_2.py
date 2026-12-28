@@ -125,7 +125,7 @@ class TestPr33FinalRegressions(unittest.TestCase):
             "import json, watch_issues\n"
             "from unittest import mock\n"
             f"coord = {coord!r}\n"
-            "with mock.patch('watch_issues.inbox_state.saved_inbox', side_effect=AssertionError('should not read inbox')):\n"
+            "with mock.patch('watch_issues.inbox_state.summaries_by_session', side_effect=AssertionError('should not read inbox')):\n"
             "    _, _, inbox_text = watch_issues.domain_watch_sources('demo', [coord], inbox_enabled=False)\n"
             "assert inbox_text == '', repr(inbox_text)\n"
         )

@@ -54,6 +54,7 @@ class Blocks(NamedTuple):
     unseen: dict[str, str]
     unrelayed_summary: str
     unrelayed: list[str]
+    inbox_items: list[dict]
 
     @property
     def may_end_now(self) -> bool:
@@ -140,38 +141,40 @@ def report_holds(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> tupl
                      *(f"  finding: {finding}" for finding in findings)]
 
 
-def inbox_holds(agent: dict, name: str) -> tuple[str, list[str]]:
-    """What the delegate's inbox holds back from ending it, as report_holds gives it for the report."""
-    try:
-        items = inbox_state.inbox_items(agent)
-    except (CheckError, OSError, ValueError, LookupError, TypeError, AttributeError) as error:
-        return "its inbox cannot be read", [f"{name}'s inbox cannot be read, so its questions, tasks and findings are "
-                                            f"unknown: {type(error).__name__}: {error}"]
-    if not items:
-        return "", []
-    count = counted(sum(count for count, _ in items), "item")
-    return f"its inbox holds {count}", [f"{name}'s inbox holds {count}:", *(f"  {line}" for _, line in items)]
+def inbox_holds(agent: dict, name: str) -> tuple[str, list[str], list[dict]]:
+    """What the delegate's inbox holds back from ending it, as report_holds gives it for the report, and its open
+    items. An inbox that Inbox does not fully describe holds it back too."""
+    summaries = inbox_state.summaries_by_session()
+    items = inbox_state.open_items(agent, summaries)
+    why = inbox_state.why_not_known(agent, summaries)
+    parts, lines = [], []
+    if items:
+        count = counted(sum(found["count"] for found in items), "item")
+        parts.append(f"its inbox holds {count}")
+        lines += [f"{name}'s inbox holds {count}:", *(f"  {inbox_state.line_of(found)}" for found in items)]
+    if why:
+        parts.append("its inbox is not fully known")
+        lines.append(f"{name}'s inbox is not fully known: {why}. Read its terminal for open questions, tasks and findings")
+    return " and ".join(parts), lines, items
 
 
-def unrelayed_by(herd: fleet.Fleet, domain: str, agent: dict, name: str, inbox_enabled: bool) -> tuple[str, list[str]]:
-    """What the delegate's inbox and report hold that the user has not been given, in a few words and in full."""
-    inbox_summary, inbox_lines = inbox_holds(agent, name) if inbox_enabled else ("", [])
+def blocks_to_relay(herd: fleet.Fleet, domain: str, agent: dict, name: str, inbox_enabled: bool) -> dict:
+    """The fields of Blocks that say what the delegate's inbox and report hold that the user has not been given."""
+    inbox_summary, inbox_lines, items = inbox_holds(agent, name) if inbox_enabled else ("", [], [])
     report_summary, report_lines = report_holds(herd, domain, agent, name)
-    summary = " and ".join(part for part in (inbox_summary, report_summary) if part)
-    return summary, inbox_lines + report_lines
+    return dict(unrelayed_summary=" and ".join(part for part in (inbox_summary, report_summary) if part),
+                unrelayed=inbox_lines + report_lines, inbox_items=items)
 
 
 def blocks_on(herd: fleet.Fleet, domain: str, agent: dict, name: str, seen: Look, since: dt.datetime | None,
               now: dt.datetime, settings: dict) -> Blocks:
-    summary, lines = unrelayed_by(herd, domain, agent, name, inbox_enabled=settings["inbox"] != "off")
     return Blocks(
         quiet_since=since,
         quiet_long_enough=since is not None and now - since >= dt.timedelta(hours=settings["idle_hours"]),
         leftover_tasks=agent.get("running_tasks") or {},
         jobs=jobs_of(agent["address"], seen.terminals),
         unseen=seen.unseen,
-        unrelayed_summary=summary,
-        unrelayed=lines,
+        **blocks_to_relay(herd, domain, agent, name, inbox_enabled=settings["inbox"] != "off"),
     )
 
 

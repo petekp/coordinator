@@ -14,7 +14,7 @@ after the snapshot --sent recorded for it, and "nothing new." on the others.
 Before any --sent, every domain changed.
 The records are in <state_dir>/reply-stamp.json, under one lock.
 
-Without the inbox mod's saved state, a domain's asks are the sentences of its
+Without the inbox mod, a domain's asks are the sentences of its
 notes' Open section that hold one, such as "Ask: ...", and the
 meta-coordinator's own are in the portfolio notes' Open section.
 
@@ -113,15 +113,10 @@ def shortened(text: str) -> str:
     return text[:ASK_CHARS + 1].rsplit(" ", 1)[0].rstrip(",;:. ") + "…"
 
 
-def asks_of(agent: dict, saved_inbox: dict) -> list[str]:
-    """The questions and tasks the agent's inbox holds, one line each."""
-    saved = saved_inbox.get(fleet.session_of(agent))
-    if saved:
-        texts = [item.get("ask") or item.get("title") or item.get("kind") or "ask" for item in saved["ledger"]["items"]]
-    elif agent["inbox_asks"]:
-        texts = [agent["inbox_status"] or "ask"] * agent["inbox_asks"]
-    else:
-        texts = []
+def asks_of(agent: dict, summaries: dict) -> list[str]:
+    """The questions and tasks in the agent's inbox that wait on the user, one line each."""
+    waiting = inbox_state.waiting_on_the_user(inbox_state.open_items(agent, summaries))
+    texts = [found["title"] or found["kind"] for found in waiting for _ in range(found["count"])]
     return [shortened(" ".join(text.split())) for text in texts]
 
 
@@ -140,9 +135,8 @@ def display_name(coordinators: list[dict], domain: str) -> str:
     return domain
 
 
-def inbox_holds_asks(args: argparse.Namespace, domain: str) -> bool:
-    """The inbox is on for the domain and its saved state exists, so it, not the notes, holds the asks."""
-    return inbox_state.is_installed(inbox_state.store_to_read(args.inbox_store, config.effective_config(domain)["inbox"] != "off"))
+def inbox_holds_asks(domain: str) -> bool:
+    return inbox_state.holds_the_asks(config.effective_config(domain)["inbox"])
 
 
 def notes_open_section(domain: str) -> str:
@@ -210,11 +204,10 @@ def collect(args: argparse.Namespace) -> dict:
                   for domain, agents in coordinators.items()}
     domains = [domain for domain, is_child in under_meta.items() if is_child]
     domains += [domain for domain in constituent_domains(portfolio) if domain != portfolio and domain not in domains]
-    saved_inbox = inbox_state.saved_inbox(inbox_state.store_to_read(
-        args.inbox_store, config.effective_config(portfolio)["inbox"] != "off"))
+    summaries = inbox_state.summaries_by_session() if config.effective_config(portfolio)["inbox"] != "off" else {}
 
-    needs_you = asks_of(meta, saved_inbox)
-    if not needs_you and not inbox_holds_asks(args, portfolio):
+    needs_you = asks_of(meta, summaries)
+    if not needs_you and not inbox_holds_asks(portfolio):
         needs_you = [shortened(ask) for ask in backlog.open_asks(open_items)]
     names = {domain: display_name(coordinators.get(domain, []), domain) for domain in domains}
     shared = {name for name in names.values() if list(names.values()).count(name) > 1}
@@ -227,8 +220,8 @@ def collect(args: argparse.Namespace) -> dict:
         except CheckError:
             delegates = []
         agents = [*own, *delegates]
-        asks = [ask for agent in agents for ask in asks_of(agent, saved_inbox)]
-        if agents and not asks and not inbox_holds_asks(args, domain):
+        asks = [ask for agent in agents for ask in asks_of(agent, summaries)]
+        if agents and not asks and not inbox_holds_asks(domain):
             asks = [shortened(ask) for ask in backlog.open_asks(notes_open_section(domain))]
         if len(own) > 1:
             needs_you.append(f"{names[domain]}: {len(own)} coordinators run this domain, {', '.join(a['address'] for a in own)}.")
@@ -273,7 +266,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sent", action="store_true", help="record that a reply went out")
     parser.add_argument("--terminals", metavar="FILE", help="read a saved JSON list of hc get output")
-    parser.add_argument("--inbox-store", metavar="FILE", help="read a saved copy of the inbox mod's state")
     args = parser.parse_args()
     try:
         if args.sent:

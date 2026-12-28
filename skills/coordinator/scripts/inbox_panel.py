@@ -46,9 +46,7 @@ def open_inbox_panel(address: str, *, split_inbox: bool | None = None, inbox_mod
     try:
         enabled = config.CONFIG["herdr"]["split_inbox"] if split_inbox is None else split_inbox
         mode = config.CONFIG["inbox"] if inbox_mode is None else inbox_mode
-        if not enabled or mode == "off":
-            return
-        if inbox_state.inbox_store() is None:
+        if not enabled or not inbox_state.holds_the_asks(mode):
             return
         terminal = fleet.terminal_or_none(address) or {}
         shown = json.loads(run(["herdr-app", "ls"]))

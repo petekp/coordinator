@@ -250,20 +250,18 @@ runs.append(watch(30 * MINUTE))
 """)
         self.assert_one_quiet_line(lines, "quiet 1 delegate ", "d2 (5h)")
 
-    def test_an_inbox_that_cannot_be_read_is_named_as_something_to_relay(self):
-        no_ledger, two_stores = self.watch("""
-store = FOLDER / ".claude" / "plugins" / "store"
-store.mkdir(parents=True)
-(store / "inbox_one-1.json").write_text(json.dumps({"s:s-d1": {"version": 1}}))
+    def test_an_inbox_that_is_not_fully_known_is_named_as_something_to_relay(self):
+        lines, = self.watch("""
+folder = FOLDER / ".local" / "state" / "inbox" / "summaries"
+folder.mkdir(parents=True)
+empty = {"format": 1, "asks": [], "findings": [], "handedOff": []}
+(folder / "one.json").write_text(json.dumps({"format": 1, "sessionId": "s-d1", "asks": [], "findings": []}))
+(folder / "two.json").write_text(json.dumps(dict(empty, sessionId="s-d2")))
 delegate("d1", 5 * HOUR)
 delegate("d2", 5 * HOUR)
 runs.append(watch(30 * MINUTE))
-(store / "inbox_two-2.json").write_text("{}")
-delegate("d3", 5 * HOUR)
-runs.append(watch(30 * MINUTE))
 """, inbox="auto")
-        self.assert_one_quiet_line(no_ledger, "d1 (5h, its inbox cannot be read, to relay first)", "d2 (5h)")
-        self.assert_one_quiet_line(two_stores, "d3 (5h, its inbox cannot be read, to relay first)")
+        self.assert_one_quiet_line(lines, "d1 (5h, its inbox is not fully known, to relay first)", "d2 (5h)")
 
     def test_a_check_that_fails_drops_what_the_one_before_it_found(self):
         failing, working_again = self.watch("""

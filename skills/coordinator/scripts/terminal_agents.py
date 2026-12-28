@@ -37,6 +37,8 @@ def as_agent(terminal: dict) -> dict:
         cwd=foreground.get("cwd") or terminal.get("cwd") or "",
         parent=terminal.get("parent"),
         session=session_of_terminal(terminal),
+        inbox_session=inbox_session_of_terminal(terminal),
+        has_inbox_label=bool(labels.get("inbox.session")),
         program=program_of(terminal),
         agent_in_foreground=agent_started_from_its_shell(terminal),
         role=labels.get("fleet.role"),
@@ -66,6 +68,14 @@ def session_of_terminal(terminal: dict) -> str:
     own_session = session_of_process(foreground.get("pid")) if runs_claude_code else ""
     return (own_session or labels.get("fleet.session") or labels.get("inbox.session")
             or session_in_arguments(foreground.get("argv") or []))
+
+
+def inbox_session_of_terminal(terminal: dict) -> str:
+    """The id Inbox knows the terminal's session by, which is the one the agent's own app gives it. A Codex
+    delegate's fleet.session label holds an id that delegate_start.py made up."""
+    labels = terminal.get("labels") or {}
+    own_codex_session = labels.get("inbox.session") or labels.get("codex.session")
+    return (own_codex_session if program_of(terminal) == CODEX else "") or session_of_terminal(terminal)
 
 
 def runs_an_agent(listed_terminal: dict) -> bool:

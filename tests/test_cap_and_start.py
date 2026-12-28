@@ -187,6 +187,7 @@ esac
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         delegate = make_terminal("t2", "d1", "demo", "working")
         delegate["labels"]["inbox.session"] = "sess-d1"
+        self.sb.write_summary("sess-d1")
         delegate["status"]["msg"] = "1 shell still running"
         delegate["records"] = {"b1": {"state": "working", "title": "npm run dev"}}
         mid_turn = dict(delegate, status={"state": "working", "app": "claude-code", "msg": "Running the tests"})

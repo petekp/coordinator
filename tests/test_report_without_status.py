@@ -24,9 +24,9 @@ class TestReportWithoutStatus(unittest.TestCase):
             agent = dict(agent, cwd=folder)
             clock = fleet_watch.MacClock(None)
             no_inbox = lambda: {}
-            before = watch_agents.agent_snapshot(["d1"], [agent], {}, clock, saved_inbox=no_inbox)
+            before = watch_agents.agent_snapshot(["d1"], [agent], {}, clock, summaries=no_inbox)
             os.utime(report, (before["d1"]["report_mtime"] + 60,) * 2)
-            after = watch_agents.agent_snapshot(["d1"], [agent], before, clock, saved_inbox=no_inbox)
+            after = watch_agents.agent_snapshot(["d1"], [agent], before, clock, summaries=no_inbox)
         self.assertEqual(list(watch_agents.agent_events(before, after)), [f"report d1 {report}"])
 
 

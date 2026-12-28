@@ -115,10 +115,10 @@ class TestWatcherEvents(unittest.TestCase):
                      "inbox_asks": 0, "inbox_status": "", "brief": str(report.with_name("BRIEF.md"))}
             agents = [agent, dict(agent, address="t3", name="d2", brief=None)]
             clock = fleet_watch.MacClock(None)
-            before = watch_agents.agent_snapshot(["d1", "d2"], agents, {}, clock, saved_inbox=lambda: {})
+            before = watch_agents.agent_snapshot(["d1", "d2"], agents, {}, clock, summaries=lambda: {})
             before["d1"]["report"] = "/an/earlier/REPORT.md"
             report.write_text("## Findings\n- one\n")
-            after = watch_agents.agent_snapshot(["d1", "d2"], agents, before, clock, saved_inbox=lambda: {})
+            after = watch_agents.agent_snapshot(["d1", "d2"], agents, before, clock, summaries=lambda: {})
         self.assertEqual(list(watch_agents.agent_events(before, after)), [f"report d1 {report} · 1 finding"])
 
     def test_snapshot_reads_findings_and_report_counts(self):
@@ -127,9 +127,9 @@ class TestWatcherEvents(unittest.TestCase):
             (Path(folder) / ".scratch" / "REPORT.md").write_text("## Findings\n\n- one\n- two\n")
             agent = {"address": "t2", "name": "d1", "status": "done", "turn": 3, "cwd": folder, "session": "s-d1",
                      "inbox_asks": 0, "inbox_status": ""}
-            saved = {"s-d1": {"ledger": {"items": [], "findings": [{"title": "a"}, {"title": "b"}]}}}
+            summaries = {"s-d1": {"format": 1, "asks": [], "findings": [{"title": "a"}], "handedOff": [{"kind": "finding", "title": "b"}]}}
             snap = watch_agents.agent_snapshot(["d1"], [agent], {}, fleet_watch.MacClock(None),
-                                              saved_inbox=lambda: saved)
+                                              summaries=lambda: summaries)
         self.assertEqual(snap["d1"]["findings"], 2)
         self.assertEqual(snap["d1"]["report_counts"], "2 findings")
 
@@ -149,11 +149,11 @@ class TestWatcherEvents(unittest.TestCase):
             working = dict(agent, still_running="")
             clock = fleet_watch.MacClock(None)
             no_inbox = lambda: {}
-            before = watch_agents.agent_snapshot(["d1"], [working], {}, clock, saved_inbox=no_inbox)
+            before = watch_agents.agent_snapshot(["d1"], [working], {}, clock, summaries=no_inbox)
             os.utime(report, (before["d1"]["report_mtime"] + 60,) * 2)
-            mid = watch_agents.agent_snapshot(["d1"], [working], before, clock, saved_inbox=no_inbox)
-            after = watch_agents.agent_snapshot(["d1"], [agent], mid, clock, saved_inbox=no_inbox)
-            again = watch_agents.agent_snapshot(["d1"], [agent], after, clock, saved_inbox=no_inbox)
+            mid = watch_agents.agent_snapshot(["d1"], [working], before, clock, summaries=no_inbox)
+            after = watch_agents.agent_snapshot(["d1"], [agent], mid, clock, summaries=no_inbox)
+            again = watch_agents.agent_snapshot(["d1"], [agent], after, clock, summaries=no_inbox)
         self.assertEqual(list(watch_agents.agent_events(before, mid)), [])
         self.assertEqual(list(watch_agents.agent_events(mid, after)),
                          [f"report d1 {report} · 1 shell still running: npm run dev"])

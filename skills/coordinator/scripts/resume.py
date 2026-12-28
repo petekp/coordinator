@@ -192,6 +192,8 @@ def after_compaction_block(state: dict) -> str:
         out += and_more(len(asks) - MOST_ASKS_LISTED)
     else:
         out.append("Nothing waits on the user.")
+    if state["inbox_not_known"]:
+        out.append(shortened(inbox_state.not_known_line(state["inbox_not_known"])))
     if live or not state["not_shown"]:
         out += ["", f"Live delegates ({len(live)}):" if live else "No live delegates."]
     out += ["  " + shortened(delegate_line(d, now)) for d in live[:MOST_DELEGATES_LISTED]]

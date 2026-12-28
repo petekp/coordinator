@@ -9,12 +9,15 @@ End a delegate that has gone quiet, and resume it when something arrives.
 Run it from the coordinator's terminal. Ending stops the delegate's Claude
 Code or Codex process and removes its herdr-core terminal, which closes its tab. Its
 worktree, branch, item in the notes and transcript stay, and so do the questions,
-tasks and findings in its inbox. fleet_status.py keeps listing it, as ended. The record in
+tasks and findings in its inbox. fleet_status.py keeps listing it and them, as ended. The record in
 <state_dir>/ended/, named by its session id, holds what resuming
 needs, with the text its terminal showed.
 
 A delegate whose turn ended while a background task it started still runs counts as
 idle, and that task is one of its running jobs.
+
+The open questions, tasks and findings are saved in that record too, because
+Inbox drops a session's summary when the session ends.
 
 idle_hours is a config key, 24 by default. How long a delegate has been quiet
 comes from its Claude Code transcript. A Codex delegate has none these scripts
@@ -33,8 +36,9 @@ that is not yours. It also refuses for each of these, and lists all that apply:
   a machine is not seen    jobs on a machine that `hc machine ls` does not
                            show as connected cannot be listed. Connect it, or
                            pass --allow-unseen
-  items in its inbox       questions, tasks and open findings, or an inbox that
-                           cannot be read
+  items in its inbox       questions, tasks and open findings, those already
+                           handed to the delegate too, or an inbox with no
+                           summary that says all it holds
   findings in its report   list entries under "## Findings" in its REPORT.md,
                            the file the fleet watcher reads, or a REPORT.md
                            that cannot be read
@@ -223,6 +227,9 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, allowed: 
         quiet_since=since.isoformat() if since else None, terminal_text=terminal_text,
         session_made_by_fleet=terminal_labels.get("fleet.session") == session_id,
         codex_session=terminal_labels.get("codex.session") if agent["program"] == fleet.CODEX else None,
+        open_items=[dict(kind=found["kind"], title=found["title"], count=found["count"],
+                         at=now.timestamp() * 1000 if found["kind"] == "ask" else found["at"])
+                    for found in blocks.inbox_items],
     )
     if not record["session"]:
         raise CheckError(f"no session id found for {name}, so it could not be resumed. To end it anyway, run "

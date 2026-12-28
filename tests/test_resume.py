@@ -25,6 +25,7 @@ class ResumeTest(unittest.TestCase):
         coord = make_terminal("t1", None, "demo", "done", role="coordinator")
         delegate = make_terminal("t2", "d1", "demo", "done")
         delegate["cwd"] = str(work)
+        self.sb.write_summary("sess-zero")
         delegate["labels"].update({"inbox.session": "sess-zero", "fleet.model": "sonnet", "fleet.effort": "ultracode", "herdr.tab": "tab1", "where": "sp1 / demo [task one]"})
         resumed = make_terminal("t3", "d1", "demo", "working")
         hc_script = f"""

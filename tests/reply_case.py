@@ -30,9 +30,8 @@ def named(terminal: dict, tab: str | None = None, title: str | None = None) -> d
 
 class ReplyFormatCase(unittest.TestCase):
     def setUp(self):
-        self.sb = Sandbox({"inbox": "off"})
+        self.sb = Sandbox()
         self.terminals = self.sb.root / "terms.json"
-        self.store = self.sb.root / "inbox.json"
         self.sb.write_notes("portfolio", NOTES.format("portfolio", "- Children report here."))
         for domain in ("alpha", "beta", "gamma"):
             self.sb.write_notes(domain, NOTES.format(domain, ""))
@@ -44,14 +43,12 @@ class ReplyFormatCase(unittest.TestCase):
         self.terminals.write_text(json.dumps([coordinator("t0", "portfolio", "idle"), *terminals]))
 
     def set_asks(self, **asks_by_session):
-        self.store.write_text(json.dumps({
-            f"s:{session}": {"ledger": {"items": [dict(kind="ask", ask=ask, at=1) for ask in asks], "findings": []}}
-            for session, asks in asks_by_session.items()
-        }))
+        self.sb.install_inbox()
+        for session, asks in asks_by_session.items():
+            self.sb.write_summary(session, asks=[dict(kind="question", title=ask, at=1) for ask in asks])
 
     def skeleton(self, *args):
-        return self.sb.run_script(COORD_SCRIPTS / "reply_skeleton.py", "--terminals", str(self.terminals),
-                                  "--inbox-store", str(self.store), *args, env_extra={"HC_TERMINAL_ID": "t0"})
+        return self.sb.run_script(COORD_SCRIPTS / "reply_skeleton.py", "--terminals", str(self.terminals), *args, env_extra={"HC_TERMINAL_ID": "t0"})
 
     def sent(self, *args):
         return self.sb.run_script(COORD_SCRIPTS / "reply_skeleton.py", "--sent", *args, env_extra={"HC_TERMINAL_ID": "t0"})
