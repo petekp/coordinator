@@ -106,7 +106,7 @@ git clone https://github.com/petekp/coordinator.git ~/src/coordinator
 ~/src/coordinator/install.sh
 ```
 
-`install.sh` links both skills into `~/.claude/skills`, where Claude Code
+`install.sh` links the skills into `~/.claude/skills`, where Claude Code
 finds them, and `~/.agents/skills`. It then checks
 for the tools above. Keep the clone where it is: the links point into it.
 To update, run `git pull` in the clone. At its first wake-up each day, the

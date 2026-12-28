@@ -266,6 +266,19 @@ esac
             self.assertTrue((agents_dir / skill).is_symlink())
         self.assertIn("required to start delegates", res.stdout)
 
+        chained = claude_dir / "coordinator"
+        chained.unlink()
+        chained.symlink_to(agents_dir / "coordinator")
+        again = subprocess.run([str(ROOT / "install.sh")], capture_output=True, text=True, env=env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn(f"already linked: {chained}", again.stdout)
+
+        chained.unlink()
+        chained.symlink_to(self.sb.root)
+        elsewhere = subprocess.run([str(ROOT / "install.sh")], capture_output=True, text=True, env=env)
+        self.assertEqual(elsewhere.returncode, 1, elsewhere.stdout + elsewhere.stderr)
+        self.assertIn(f"not linked: {chained} already exists", elsewhere.stdout)
+
     def test_coordinator_restart_start_honors_herdr_pin_and_split_inbox(self):
         cfg = json.loads(self.sb.config_path.read_text())
         cfg["herdr"] = {"pin_coordinator": False, "split_inbox": False}

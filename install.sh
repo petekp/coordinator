@@ -16,6 +16,11 @@ SKILLS="coordinator coordinator-setup fleet-sweep meta-coordinator"
 
 say() { printf '%s\n' "$*"; }
 
+# Whether the path leads to the folder, directly or through other links.
+leads_to() {
+    resolved=$(CDPATH='' cd "$1" 2>/dev/null && pwd -P) && [ "$resolved" = "$2" ]
+}
+
 if [ "${1:-}" = "--remove" ]; then
     for dir in "$CLAUDE_DIR" "$AGENTS_DIR"; do
         for skill in $SKILLS; do
@@ -35,7 +40,7 @@ for dir in "$CLAUDE_DIR" "$AGENTS_DIR"; do
     for skill in $SKILLS; do
         link=$dir/$skill
         target=$REPO/skills/$skill
-        if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
+        if leads_to "$link" "$target"; then
             say "already linked: $link"
         elif [ -e "$link" ] || [ -L "$link" ]; then
             say "not linked: $link already exists. Move it aside, then run this again."
