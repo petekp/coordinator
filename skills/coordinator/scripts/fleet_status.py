@@ -18,7 +18,8 @@ read, or reads only the oldest 100 open issues of, gets one line saying so.
 
 With the inbox mod installed, it also lists the questions and tasks each
 inbox holds, and the open findings each delegate's inbox holds. Those of an
-ended delegate are what its inbox held when delegate_end.py ended it. A
+ended delegate are what its inbox held when delegate_end.py ended it. One
+line names the live delegates whose inbox no summary fully describes. A
 delegate's findings reach the user only when you record them in your own
 inbox.
 
@@ -158,6 +159,7 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
     if not_shown or not inbox_state.holds_the_asks(effective["inbox"]):
         asks += notes_asks(domain)
     findings: list[dict] = []
+    inbox_not_known: list[str] = []
     def pull_request_at(cwd: str) -> tuple[str | None, str | None, str | None, dict | None]:
         if quick:
             return None, None, None, None
@@ -196,6 +198,8 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
         )
         asks += asks_of(agent, f"[{task}]")
         findings += finding_rows(items_of(agent), f"[{task}]")
+        if inbox_enabled and inbox_state.why_not_known(agent, summaries):
+            inbox_not_known.append(task)
     for record in ended:
         stand_in = dict(name=record["name"], address=None, cwd=record["cwd"])
         add_delegate(stand_in, record["task"], "ended", record["session"], placed_by="ended record",
@@ -240,6 +244,7 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
     }
     slots = None if quick or not_shown else slot_queue.status_line(herd, domain)
     return dict(now=now, domain=domain, coordinator=coordinator, delegates=delegates, asks=asks, findings=findings, slots=slots,
+                inbox_not_known=inbox_not_known,
                 backlog_only=backlog_only, unnamed=unnamed, untracked_issues=unnamed_issues,
                 untracked_issues_failed=issues_not_read, repos=sorted(pull_requests), open_branches=open_branches,
                 not_shown=not_shown)
@@ -260,6 +265,7 @@ def as_json(state: dict) -> str:
                    for d in state["delegates"]],
         asks=state["asks"],
         findings=state["findings"],
+        inbox_not_known=state["inbox_not_known"],
         backlog_only=[dict(item, pr=slim(item["pr"], item["repo"])) for item in state["backlog_only"]],
         unnamed=[dict(repo=item["repo"], number=item["pr"]["number"]) for item in state["unnamed"]],
         untracked_issues=state["untracked_issues"],

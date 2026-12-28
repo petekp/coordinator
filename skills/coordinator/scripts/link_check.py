@@ -185,7 +185,7 @@ def saved_data_links(summaries: list[dict]) -> list[Link]:
     if not summaries:
         return links(NOT_KNOWN, "Inbox has written no summary of a running session yet")
     known = [s for s in summaries if s.get("format") == SUMMARY_FORMAT]
-    others = sorted({str(s.get("format")) for s in summaries if s not in known})
+    others = sorted({inbox_state.shown_format(s) for s in summaries if s not in known})
     if not known:
         return links(BROKEN, f"Inbox writes its summaries in format {', '.join(others)}, and Coordinator reads "
                              f"{SUMMARY_FORMAT}. {next_step('coordinator', 'inbox')}")

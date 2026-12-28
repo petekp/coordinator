@@ -83,6 +83,13 @@ class Sandbox:
             (self.backlog_dir / f"{domain}-later.md").write_text(later)
         return path
 
+    def install_inbox(self, enabled: bool = True) -> None:
+        plugins = self.root / ".claude" / "plugins"
+        plugins.mkdir(parents=True, exist_ok=True)
+        (plugins / "installed_plugins.json").write_text(json.dumps(
+            {"plugins": {"inbox@inbox": [{"installPath": str(self.root / "inbox-plugin")}]}}))
+        (plugins.parent / "settings.json").write_text(json.dumps({"enabledPlugins": {"inbox@inbox": enabled}}))
+
     def write_summary(self, session: str, **fields) -> Path:
         path = self.root / ".local" / "state" / "inbox" / "summaries" / f"{session}.json"
         path.parent.mkdir(parents=True, exist_ok=True)

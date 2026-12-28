@@ -254,6 +254,8 @@ runs.append(watch(30 * MINUTE))
         lines, = self.watch("""
 folder = FOLDER / ".local" / "state" / "inbox" / "summaries"
 folder.mkdir(parents=True)
+(FOLDER / ".claude" / "plugins").mkdir(parents=True)
+(FOLDER / ".claude" / "plugins" / "installed_plugins.json").write_text('{"plugins": {"inbox@inbox": [{}]}}')
 empty = {"format": 1, "asks": [], "findings": [], "handedOff": []}
 (folder / "one.json").write_text(json.dumps({"format": 1, "sessionId": "s-d1", "asks": [], "findings": []}))
 (folder / "two.json").write_text(json.dumps(dict(empty, sessionId="s-d2")))

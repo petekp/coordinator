@@ -87,6 +87,8 @@ def render(state: dict) -> str:
     for key, heading in headings:
         if groups[key]:
             out += ["", f"{heading} ({len(groups[key])})"] + [f"  {line}" for line in groups[key]]
+        if key == "the user" and state["inbox_not_known"]:
+            out += ["", inbox_state.not_known_line(state["inbox_not_known"])]
 
     if state["findings"]:
         out += ["", f"Findings in delegates' inboxes ({sum(f['count'] for f in state['findings'])})"]

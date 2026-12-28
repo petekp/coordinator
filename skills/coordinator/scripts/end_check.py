@@ -143,15 +143,17 @@ def report_holds(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> tupl
 
 def inbox_holds(agent: dict, name: str) -> tuple[str, list[str], list[dict]]:
     """What the delegate's inbox holds back from ending it, as report_holds gives it for the report, and its open
-    items. An inbox that Inbox does not fully describe holds it back too."""
+    items. An inbox that Inbox does not fully describe holds it back too. A summary left from before Inbox was turned
+    off does not."""
     summaries = inbox_state.summaries_by_session()
     items = inbox_state.open_items(agent, summaries)
-    why = inbox_state.why_not_known(inbox_state.summary_of(agent, summaries)) if inbox_state.is_installed() else ""
+    held = items if inbox_state.is_installed_for(agent, summaries) else inbox_state.open_items(agent, {})
+    why = inbox_state.why_not_known(agent, summaries)
     parts, lines = [], []
-    if items:
-        count = counted(sum(found["count"] for found in items), "item")
+    if held:
+        count = counted(sum(found["count"] for found in held), "item")
         parts.append(f"its inbox holds {count}")
-        lines += [f"{name}'s inbox holds {count}:", *(f"  {inbox_state.line_of(found)}" for found in items)]
+        lines += [f"{name}'s inbox holds {count}:", *(f"  {inbox_state.line_of(found)}" for found in held)]
     if why:
         parts.append("its inbox is not fully known")
         lines.append(f"{name}'s inbox is not fully known: {why}. Read its terminal for open questions, tasks and findings")

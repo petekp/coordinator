@@ -245,12 +245,14 @@ finished is cleaned up in the turn it finishes, and never waits for the limit.
 `<scripts>/delegate_end.py --list-idle` lists yours, each with the command
 that ends it. Run it at Start and when the watcher prints its `quiet` line, or
 its `rule ·` line about quiet delegates. Ending stops the session and removes its terminal and
-tab. The worktree, branch, item in Open, transcript and inbox items stay,
-and `fleet_status.py` lists the delegate as ended. The command refuses a
+tab. The worktree, branch, item in Open and transcript stay, and
+`fleet_status.py` lists the delegate as ended, with what its inbox held.
+The command refuses a
 delegate whose inbox holds questions, tasks or open findings, or whose
 `REPORT.md` lists entries under "Findings", and lists each. It also
-refuses an inbox or a `REPORT.md` that cannot be read, and a delegate without
-`fleet.brief` that shares its folder when no report of its own is found.
+refuses an inbox that no summary from Inbox fully describes, a `REPORT.md`
+that cannot be read, and a delegate without `fleet.brief` that shares its
+folder when no report of its own is found.
 Relay each to
 the user, leave a note for the owner of a finding outside your domain, or
 close the ones the notes already settle, then pass `--relayed`. Write

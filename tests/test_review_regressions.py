@@ -287,7 +287,7 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
                 config.load_config(bad_path)
 
     def test_inbox_panel_label_naming_a_closed_pane_is_replaced_and_one_naming_an_open_pane_is_kept(self):
-        self.sb.write_summary("sess-1")
+        self.sb.install_inbox()
         self.sb.config_path.write_text(json.dumps({
             "notes_dir": str(self.sb.backlog_dir),
             "state_dir": str(self.sb.state_dir),

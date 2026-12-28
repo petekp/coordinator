@@ -16,9 +16,10 @@ import json
 import os
 from pathlib import Path
 
-from fleet import HOME, age, session_of
+from fleet import CODEX, HOME, age, session_of
 
 SUMMARY_FORMAT = 1
+CLAUDE_CODE_CLIENT, CODEX_CLIENT = "claude-code", "codex"
 ITEM_LISTS = ("asks", "findings", "handedOff")
 FINDING = "finding"
 # The other kinds in asks are open in the agent's own app, and are read from its terminal.
@@ -51,13 +52,15 @@ def summaries_folder() -> Path:
 
 
 def inbox_plugins() -> list[Path]:
-    """The folders Claude Code loads Inbox from: a marketplace's, or a named plugin folder."""
+    """The folders Claude Code loads Inbox from: a marketplace's that its settings do not disable, or a named
+    plugin folder."""
     folders = []
+    settings = as_dict(read_json(HOME / ".claude" / "settings.json"))
+    enabled = as_dict(settings.get("enabledPlugins"))
     installed = as_dict(read_json(HOME / ".claude" / "plugins" / "installed_plugins.json"))
     for name, entries in as_dict(installed.get("plugins")).items():
-        if name.startswith("inbox@"):
+        if name.startswith("inbox@") and enabled.get(name) is not False:
             folders += [Path(str(entry.get("installPath") or "")) for entry in map(as_dict, as_list(entries))]
-    settings = as_dict(read_json(HOME / ".claude" / "settings.json"))
     named = (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS")
              or as_dict(settings.get("env")).get("CLAUDE_CODE_PLUGIN_DIRS") or "")
     for folder in filter(None, str(named).split(os.pathsep)):
@@ -67,9 +70,24 @@ def inbox_plugins() -> list[Path]:
     return folders
 
 
+def client_of(summary: dict) -> str:
+    return str(summary.get("client") or CLAUDE_CODE_CLIENT)
+
+
 def is_installed() -> bool:
-    """Codex and other apps load Inbox from their own places, and show it by its summaries."""
-    return bool(inbox_plugins() or any(summaries_folder().glob("*.json")))
+    """Codex and other apps load Inbox from their own places, and show it by its summaries. One of Claude Code's
+    can be left from before Inbox was turned off there."""
+    return bool(inbox_plugins()) or any(client_of(summary) != CLAUDE_CODE_CLIENT for summary in read_summaries())
+
+
+def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
+    """Whether the app the agent runs in has Inbox."""
+    client = client_of(summary_of(agent, summaries) or {})
+    if client != CLAUDE_CODE_CLIENT:
+        return True
+    if agent.get("program") == CODEX:
+        return any(client_of(summary) == CODEX_CLIENT for summary in summaries.values())
+    return bool(inbox_plugins())
 
 
 def holds_the_asks(inbox_setting: str) -> bool:
@@ -103,25 +121,50 @@ def summary_of(agent: dict, summaries: dict[str, dict]) -> dict | None:
     return summaries.get(agent.get("inbox_session") or session_of(agent))
 
 
-def why_not_known(summary: dict | None) -> str:
-    """Why the summary does not say everything its session holds open. Empty when it does."""
+def shown_format(summary: dict) -> str:
+    return json.dumps(summary.get("format"))
+
+
+def why_not_known(agent: dict, summaries: dict[str, dict]) -> str:
+    """Why the agent's summary does not say everything its inbox holds open. Empty when it does, or without Inbox."""
+    if not is_installed_for(agent, summaries):
+        return ""
+    summary = summary_of(agent, summaries)
     if summary is None:
         return "Inbox keeps no summary of its session"
     if summary.get("format") != SUMMARY_FORMAT:
-        return f"its summary has format {summary.get('format')}, and Coordinator reads format {SUMMARY_FORMAT}"
+        return f"its summary has format {shown_format(summary)}, and Coordinator reads format {SUMMARY_FORMAT}"
     missing = [name for name in ITEM_LISTS if not isinstance(summary.get(name), list)]
     if missing == ["handedOff"]:
         return "an older Inbox wrote its summary, without what waits on the agent"
     return f"its summary has no {' or '.join(missing)} list" if missing else ""
 
 
+def not_known_line(tasks: list[str]) -> str:
+    return (f"Not fully known, so read the terminal for questions, tasks and findings: the inbox of "
+            f"{', '.join(f'[{task}]' for task in tasks)}.")
+
+
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+def time_from(at) -> dt.datetime | None:
+    """The time that at gives in milliseconds since 1970. None when it gives none, or one Python cannot hold."""
+    try:
+        return dt.datetime.fromtimestamp(at / 1000, dt.timezone.utc) if at else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def printable(title) -> str:
+    """The title without half of an emoji that a cut left, which print cannot encode."""
+    return str(title or "").encode("utf-8", "replace").decode("utf-8")
+
+
 def item(entry: dict, kind: str, *, handed_off: bool = False, count: int = 1) -> dict:
     at = entry.get("at")
-    return dict(kind=kind, title=str(entry.get("title") or ""), at=at if isinstance(at, (int, float)) else 0,
+    return dict(kind=kind, title=printable(entry.get("title")), at=at if time_from(at) else 0,
                 count=count, handed_off=handed_off)
 
 
@@ -173,7 +216,7 @@ def line_of(found: dict) -> str:
 
 def added_at(found: dict) -> dt.datetime | None:
     """When the item was added. None when not known."""
-    return dt.datetime.fromtimestamp(found["at"] / 1000, dt.timezone.utc) if found["at"] else None
+    return time_from(found["at"])
 
 
 def waited(ask: dict, now: dt.datetime) -> str:

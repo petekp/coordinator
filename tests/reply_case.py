@@ -43,6 +43,7 @@ class ReplyFormatCase(unittest.TestCase):
         self.terminals.write_text(json.dumps([coordinator("t0", "portfolio", "idle"), *terminals]))
 
     def set_asks(self, **asks_by_session):
+        self.sb.install_inbox()
         for session, asks in asks_by_session.items():
             self.sb.write_summary(session, asks=[dict(kind="question", title=ask, at=1) for ask in asks])
 

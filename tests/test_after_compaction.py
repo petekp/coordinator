@@ -22,6 +22,8 @@ class TestAfterCompaction(unittest.TestCase):
 
     def save(self, terminals: list[dict], asks: dict[str, list[dict]] | None = None) -> None:
         self.terms.write_text(json.dumps(terminals))
+        if asks:
+            self.sb.install_inbox()
         for session, waiting in (asks or {}).items():
             self.sb.write_summary(session, asks=waiting)
 
