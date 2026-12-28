@@ -162,7 +162,7 @@ class TestEndAndResumeRegressions(unittest.TestCase):
              mock.patch.object(fleet, "run", side_effect=fleet.CheckError("hc read timed out")), \
              mock.patch.object(fleet, "end_terminal", side_effect=lambda addr: stop_calls.append(addr)), \
              mock.patch.object(delegate_end.end_check, "look", return_value=delegate_end.end_check.Look([], {})), \
-             mock.patch.object(delegate_end.end_check.inbox_state, "inbox_items", return_value=[]):
+             mock.patch.object(delegate_end.end_check, "inbox_holds", return_value=("", [], [])):
             with self.assertRaises(fleet.CheckError):
                 delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), delegate_end.Allowed(relayed=True))
         self.assertEqual(stop_calls, [])
@@ -175,7 +175,7 @@ class TestEndAndResumeRegressions(unittest.TestCase):
              mock.patch.object(fleet, "terminal_or_none", return_value={"address": "t7", "labels": {"fleet.model": "sonnet", "fleet.session": "new-sess-1111"}}), \
              mock.patch.object(fleet, "end_terminal"), \
              mock.patch.object(delegate_end.end_check, "look", return_value=delegate_end.end_check.Look([], {})), \
-             mock.patch.object(delegate_end.end_check.inbox_state, "inbox_items", return_value=[]):
+             mock.patch.object(delegate_end.end_check, "inbox_holds", return_value=("", [], [])):
             rc = delegate_end.end(herd, "demo", "d1", dt.datetime.now(dt.timezone.utc), delegate_end.Allowed(relayed=True))
 
         self.assertEqual(rc, 0)
@@ -268,7 +268,7 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
         eff_demo = config.effective_config("demo", base=config.load_config(self.sb.config_path), config_path=self.sb.config_path)
         calls = []
         with mock.patch.object(config, "CONFIG", config.load_config(self.sb.config_path)), \
-             mock.patch.object(inbox_panel.inbox_state, "inbox_store", return_value=Path("/tmp/inbox.json")), \
+             mock.patch.object(inbox_panel.inbox_state, "is_installed", return_value=True), \
              mock.patch.object(inbox_panel.fleet, "terminal_or_none", return_value={"labels": {}}), \
              mock.patch.object(inbox_panel, "run", side_effect=lambda cmd: calls.append(cmd) or json.dumps(
                  {"spaces": [{"tabs": [{"terminals": [{"terminal": "t1", "pane": "p1"}]}]}]} if cmd[:2] == ["herdr-app", "ls"] else {"pane": "p2"}
@@ -287,13 +287,11 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
                 config.load_config(bad_path)
 
     def test_inbox_panel_label_naming_a_closed_pane_is_replaced_and_one_naming_an_open_pane_is_kept(self):
-        inbox_file = self.sb.root / "inbox_store.json"
-        inbox_file.write_text("{}")
+        self.sb.write_summary("sess-1")
         self.sb.config_path.write_text(json.dumps({
             "notes_dir": str(self.sb.backlog_dir),
             "state_dir": str(self.sb.state_dir),
             "check_for_updates": False,
-            "inbox_store": str(inbox_file),
         }))
         run_log = self.sb.root / "panel.log"
         labelled = self.sb.root / "panel_label"
@@ -337,12 +335,9 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
             "github": "off",
             "inbox": "off",
         }))
-        inbox_file = self.sb.root / "inbox_store.json"
-        inbox_file.write_text(json.dumps({
-            "sess-1": {"ledger": {"items": [{"kind": "ask", "ask": "secret", "at": 1700000000000}]}, "findings": [{"title": "f1", "at": 1700000000000}]}
-        }))
+        self.sb.write_summary("sess-1", asks=[{"kind": "question", "title": "secret", "at": 1700000000000}],
+                              findings=[{"title": "f1", "at": 1700000000000}])
 
-        # watch_agents with inbox_enabled=False does not call saved_inbox and zeros asks/findings.
         called = {"inbox": False}
         def fail_inbox():
             called["inbox"] = True
@@ -352,7 +347,7 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
             "session": "sess-1", "inbox_asks": 2, "inbox_status": "2 asks", "still_running": "",
         }
         snap = watch_agents.agent_snapshot(
-            ["d1"], [agent], {}, mac_clock.MacClock(), saved_inbox=fail_inbox, inbox_enabled=False
+            ["d1"], [agent], {}, mac_clock.MacClock(), summaries=fail_inbox, inbox_enabled=False
         )
         self.assertFalse(called["inbox"])
         self.assertEqual(snap["d1"]["asks"], 0)

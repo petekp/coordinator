@@ -38,7 +38,7 @@ class TestIdleBeforeFirstWork(unittest.TestCase):
         with mock.patch.object(watch_agents, "transcript_marks", return_value=(None, None)):
             for status, turn in steps:
                 snap = watch_agents.agent_snapshot(["d1"], [agent(status, turn)], seen, clock,
-                                                   saved_inbox=lambda: {}, inbox_enabled=False)
+                                                   summaries=lambda: {}, inbox_enabled=False)
                 worked.append(snap["d1"]["worked"])
                 seen = {**seen, **snap}
         self.assertEqual(worked, [False, False, True, True])
@@ -58,7 +58,7 @@ class TestIdleBeforeFirstWork(unittest.TestCase):
                 clock.now = now
                 clock.read.return_value = now
                 snap = watch_agents.agent_snapshot(["d1"], [agent(status, 0)], seen, clock,
-                                                   saved_inbox=lambda: {}, inbox_enabled=False)
+                                                   summaries=lambda: {}, inbox_enabled=False)
                 lines.append(list(watch_agents.agent_events(seen, snap)))
                 seen = {**seen, **snap}
         self.assertEqual(lines[:3], [[], [], []])
@@ -78,7 +78,7 @@ class TestStartingDelegate(unittest.TestCase):
                 clock.now = now
                 clock.read.return_value = now
                 snap = watch_agents.agent_snapshot(["d1"], [fleet.as_agent(terminal)], seen, clock,
-                                                   saved_inbox=lambda: {}, inbox_enabled=False)
+                                                   summaries=lambda: {}, inbox_enabled=False)
                 lines += [line for line in watch_agents.agent_events(seen, snap) if line.startswith("unknown")]
                 seen = {**seen, **snap}
         return lines

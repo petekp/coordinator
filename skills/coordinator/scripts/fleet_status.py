@@ -17,7 +17,8 @@ first: the oldest 10, then a count. --json lists them all. A repo it cannot
 read, or reads only the oldest 100 open issues of, gets one line saying so.
 
 With the inbox mod installed, it also lists the questions and tasks each
-inbox holds, and the open findings each delegate's inbox holds. A
+inbox holds, and the open findings each delegate's inbox holds. Those of an
+ended delegate are what its inbox held when delegate_end.py ended it. A
 delegate's findings reach the user only when you record them in your own
 inbox.
 
@@ -130,34 +131,32 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
         if slug.split("/")[-1] in saved_issues else fetch_open_issues(slug),
     )
 
-    inbox_enabled = bool(args.inbox_store) or effective["inbox"] != "off"
-    inbox_file = inbox_state.store_to_read(args.inbox_store, inbox_enabled)
-    saved_inbox = inbox_state.saved_inbox(inbox_file)
+    inbox_enabled = effective["inbox"] != "off"
+    summaries = inbox_state.summaries_by_session() if inbox_enabled else {}
+
+    def ask_rows(items: list[dict], holder: str) -> list[dict]:
+        return [dict(holder=holder, kind=item["kind"], ask=item["title"], count=item["count"],
+                     since=inbox_state.added_at(item)) for item in items]
+
+    def finding_rows(items: list[dict], holder: str) -> list[dict]:
+        return [dict(holder=holder, title=item["title"], count=item["count"], since=inbox_state.added_at(item))
+                for item in inbox_state.findings_in(items)]
+
+    def items_of(agent: dict) -> list[dict]:
+        return inbox_state.open_items(agent, summaries) if inbox_enabled else []
 
     def asks_of(agent: dict, holder: str) -> list[dict]:
-        session = saved_inbox.get(fleet.session_of(agent))
         status_line = agent["inbox_status"]
-        asks = [
-            dict(holder=holder, kind=item["kind"], ask=item["ask"], count=1,
-                 since=inbox_state.saved_at(item))
-            for item in (session["ledger"]["items"] if session else [])
-        ] if inbox_enabled else []
-        if inbox_enabled and not session and agent["inbox_asks"]:
-            asks.append(dict(holder=holder, kind="ask", ask=status_line, count=agent["inbox_asks"], since=None))
+        asks = ask_rows(inbox_state.waiting_on_the_user(items_of(agent)), holder)
         if agent["status"] == "blocked":
             asks.insert(0, dict(holder=holder, kind="dialog", ask=(status_line if inbox_enabled else "") or "read its terminal", count=1, since=None))
         elif inbox_enabled and status_line.startswith("! "):
             asks.insert(0, dict(holder=holder, kind="stopped", ask=status_line, count=1, since=None))
         return asks
 
-    def findings_of(agent: dict, holder: str) -> list[dict]:
-        return [
-            dict(holder=holder, title=finding.get("title") or "", count=finding["count"], since=inbox_state.saved_at(finding))
-            for finding in inbox_state.findings_of(agent, saved_inbox.get(fleet.session_of(agent)))
-        ] if inbox_enabled else []
-
     asks = asks_of(coordinator, "coordinator") if coordinator else []
-    asks += notes_asks(domain, None if not_shown else inbox_file)
+    if not_shown or not inbox_state.holds_the_asks(effective["inbox"]):
+        asks += notes_asks(domain)
     findings: list[dict] = []
     def pull_request_at(cwd: str) -> tuple[str | None, str | None, str | None, dict | None]:
         if quick:
@@ -196,14 +195,14 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
             in_backlog=member["by_backlog"], still_running=still_running,
         )
         asks += asks_of(agent, f"[{task}]")
-        findings += findings_of(agent, f"[{task}]")
+        findings += finding_rows(items_of(agent), f"[{task}]")
     for record in ended:
-        stand_in = dict(name=record["name"], address=None, cwd=record["cwd"], session=record["session"], status=None,
-                        inbox_asks=0, inbox_status="")
+        stand_in = dict(name=record["name"], address=None, cwd=record["cwd"])
         add_delegate(stand_in, record["task"], "ended", record["session"], placed_by="ended record",
                      in_backlog=True, ended_at=parse_time(record["ended_at"]))
-        asks += asks_of(stand_in, f"[{record['task']}], ended")
-        findings += findings_of(stand_in, f"[{record['task']}], ended")
+        left_open = inbox_state.items_in_record(record) if inbox_enabled else []
+        asks += ask_rows(inbox_state.questions_and_tasks_in(left_open), f"[{record['task']}], ended")
+        findings += finding_rows(left_open, f"[{record['task']}], ended")
 
     member_addresses = {member["agent"]["address"] for member in members}
     held_elsewhere: dict[tuple[str, int], str] = {}
@@ -277,7 +276,6 @@ def main() -> int:
                         help='read saved pull requests for the repo of that name: {"prs": [...]}')
     parser.add_argument("--issues", metavar="REPO=FILE", action="append", default=[],
                         help='read saved open issues for the repo of that name: {"issues": [{number, title, url, createdAt}]}')
-    parser.add_argument("--inbox-store", metavar="FILE", help="read a saved copy of the inbox mod's state")
     parser.add_argument("--resume", action="store_true",
                         help="first print the notes a coordinator reads after compaction or a restart")
     parser.add_argument("--after-compaction", action="store_true",

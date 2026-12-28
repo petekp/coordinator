@@ -14,7 +14,6 @@ class TestAfterCompaction(unittest.TestCase):
         self.sb = Sandbox()
         self.sb.write_notes("demo", "# demo\n\n## Boundary\nOwns demo.\n\n## Open\n- Item one.\n", "## Later\n\n## Done\n")
         self.terms = self.sb.root / "terminals.json"
-        self.store = self.sb.root / "inbox_store.json"
         self.gh_calls = self.sb.root / "gh-calls"
         self.sb.write_stub("gh", f'echo called >> "{self.gh_calls}"\nexit 1\n')
 
@@ -23,9 +22,8 @@ class TestAfterCompaction(unittest.TestCase):
 
     def save(self, terminals: list[dict], asks: dict[str, list[dict]] | None = None) -> None:
         self.terms.write_text(json.dumps(terminals))
-        self.store.write_text(json.dumps({
-            f"s:{session}": {"ledger": {"items": items, "findings": []}} for session, items in (asks or {}).items()
-        }))
+        for session, waiting in (asks or {}).items():
+            self.sb.write_summary(session, asks=waiting)
 
     def delegate(self, address: str, task: str, state: str = "working", status_ms: int | None = None) -> dict:
         terminal = make_terminal(address, task, "demo", state)
@@ -43,15 +41,15 @@ class TestAfterCompaction(unittest.TestCase):
         env = {"HC_TERMINAL_ID": terminal} if terminal else {}
         return self.sb.run_script(
             COORD_SCRIPTS / "fleet_status.py", "--after-compaction", "--terminals", str(self.terms),
-            "--inbox-store", str(self.store), *args, env_extra=env)
+            *args, env_extra=env)
 
     def test_prints_the_asks_and_delegates_without_calling_github(self):
         ago = int((time.time() - 3 * 60 * 60) * 1000)
         self.save(
             [self.coordinator(), self.delegate("t2", "build it", status_ms=ago), self.delegate("t3", "review it", "done")],
-            {"sess-t1": [{"kind": "question", "ask": "Merge it now?", "at": ago},
-                         {"kind": "question", "ask": "Keep the old name?", "at": None}],
-             "sess-t2": [{"kind": "task", "ask": "Sign in to the staging site", "at": ago}]},
+            {"sess-t1": [{"kind": "question", "title": "Merge it now?", "at": ago},
+                         {"kind": "question", "title": "Keep the old name?", "at": None}],
+             "sess-t2": [{"kind": "task", "title": "Sign in to the staging site", "at": ago}]},
         )
         res = self.run_mode()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -91,7 +89,7 @@ class TestAfterCompaction(unittest.TestCase):
 
     def test_does_not_count_an_ask_in_open_a_second_time_when_the_inbox_holds_it(self):
         self.sb.write_notes("demo", "# demo\n\n## Boundary\nOwns demo.\n\n## Open\n- Item one. Ask: red or blue?\n", "## Later\n\n## Done\n")
-        self.save([self.coordinator()], {"sess-t1": [{"kind": "question", "ask": "red or blue?", "at": 0}]})
+        self.save([self.coordinator()], {"sess-t1": [{"kind": "question", "title": "red or blue?", "at": 0}]})
         res = self.run_mode()
         self.assertIn("Waiting on the user (1):", res.stdout.splitlines())
         self.assertNotIn("notes  Ask:", res.stdout)
@@ -104,7 +102,7 @@ class TestAfterCompaction(unittest.TestCase):
 
     def test_stays_under_the_hook_limit_with_long_lists(self):
         delegates = [self.delegate(f"t{n + 2}", f"task {n} " + "w" * 300) for n in range(40)]
-        asks = {f"sess-t{n + 2}": [{"kind": "question", "ask": "q" * 400, "at": 0}] for n in range(40)}
+        asks = {f"sess-t{n + 2}": [{"kind": "question", "title": "q" * 400, "at": 0}] for n in range(40)}
         self.save([self.coordinator(), *delegates], asks)
         out = self.run_mode().stdout
         self.assertLess(len(out), 10_000)

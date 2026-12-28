@@ -1,8 +1,9 @@
 """
 How the fleet watcher reads its delegates: a snapshot of each one on every
 poll, the events between two snapshots, and the counts that a delegate's
-REPORT.md and saved inbox add to its settled and report lines.
+REPORT.md and inbox add to its settled and report lines.
 """
+import functools
 import os
 import re
 
@@ -186,22 +187,9 @@ def findings_note(count):
     return f" · {count} finding{'s' if count != 1 else ''} in its inbox" if count else ""
 
 
-def saved_inbox_reader():
-    """Reads the inbox mod's saved state once, on first use. None when it cannot be read."""
-    loaded = []
-
-    def read():
-        if not loaded:
-            try:
-                loaded.append(inbox_state.saved_inbox(inbox_state.inbox_store()))
-            except Exception:
-                loaded.append(None)
-        return loaded[0]
-    return read
-
-
-def agent_snapshot(names, agents, seen, clock, ended=(), saved_inbox=None, inbox_enabled=True):
-    saved_inbox = saved_inbox or saved_inbox_reader()
+def agent_snapshot(names, agents, seen, clock, ended=(), summaries=None, inbox_enabled=True):
+    """summaries reads Inbox's summaries by session, and runs at most once, when a delegate's findings are needed."""
+    summaries = functools.lru_cache(maxsize=None)(summaries or inbox_state.summaries_by_session)
     by_name = named(agents)
     watched_cwds = [by_name[name].get("cwd") for name in names if name in by_name]
     snap = {}
@@ -228,9 +216,7 @@ def agent_snapshot(names, agents, seen, clock, ended=(), saved_inbox=None, inbox
         if not inbox_enabled:
             findings = None
         elif turn_ended or "findings" not in was or report_written_with_tasks_running:
-            inbox = saved_inbox()
-            findings = (sum(f["count"] for f in inbox_state.findings_of(a, inbox.get(a["session"]))) if inbox is not None
-                        else was.get("findings", a.get("inbox_findings")))
+            findings = sum(f["count"] for f in inbox_state.findings_in(inbox_state.open_items(a, summaries())))
         else:
             findings = was.get("findings")
         counts = was.get("report_counts") if mtime == was.get("report_mtime") and "report_counts" in was \

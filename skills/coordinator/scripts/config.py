@@ -44,7 +44,6 @@ DEFAULTS = {
     "delegate_claude_args": [],
     "delegate_env": {},
     "restore_transcript_command": [],
-    "inbox_store": None,
     "notes_limit_kb": None,
     "done_limit_kb": None,
     "trim_by_delegate_over_kb": 150,
@@ -57,12 +56,12 @@ DEFAULTS = {
     "active_profile": None,
     "domains": {},
 }
-TYPES_OF_UNSET_DEFAULTS = {"notes_limit_kb": int, "done_limit_kb": int, "instructions_file": str, "inbox_store": str, "active_profile": str, "improvements_owner": str}
+TYPES_OF_UNSET_DEFAULTS = {"notes_limit_kb": int, "done_limit_kb": int, "instructions_file": str, "active_profile": str, "improvements_owner": str}
 OLDER_NAMES = {"backlog_dir": "notes_dir", "backlog_limit_kb": "notes_limit_kb"}
 # Accepted and ignored so older config files keep working during upgrade.
-DEPRECATED_KEYS = {"pr_limits", "delegate_codex_overrides", "runtime"}
+DEPRECATED_KEYS = {"pr_limits", "delegate_codex_overrides", "runtime", "inbox_store"}
 # The deprecated keys a profile or a domain could once set.
-DEPRECATED_OVERRIDE_KEYS = {"runtime"}
+DEPRECATED_OVERRIDE_KEYS = {"runtime", "inbox_store"}
 
 STRING_LIST_KEYS = {"keep_running", "delegate_claude_args", "restore_transcript_command", "user_names", "open_ask_patterns"}
 BLOCKED_CLAUDE_FLAGS = ("--session-id", "--resume", "-r", "--continue", "-c", "--name", "-n", "--bg", "--background")

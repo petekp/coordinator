@@ -83,6 +83,13 @@ class Sandbox:
             (self.backlog_dir / f"{domain}-later.md").write_text(later)
         return path
 
+    def write_summary(self, session: str, **fields) -> Path:
+        path = self.root / ".local" / "state" / "inbox" / "summaries" / f"{session}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"format": 1, "sessionId": session, "client": "claude-code", "asks": [],
+                                    "findings": [], "handedOff": [], **fields}))
+        return path
+
     def git(self, *args: str) -> None:
         subprocess.run(["git", "-C", str(self.backlog_dir), *args], check=True, capture_output=True)
 
@@ -108,7 +115,9 @@ class Sandbox:
         env = dict(os.environ)
         env["PATH"] = f"{self.bin_dir}:{env.get('PATH', '')}"
         env["COORDINATOR_CONFIG"] = str(self.config_path)
-        env.pop("CLAUDECODE", None)
+        env["HOME"] = str(self.root)
+        for name in ("CLAUDECODE", "XDG_STATE_HOME", "CLAUDE_CODE_PLUGIN_DIRS"):
+            env.pop(name, None)
         if extra:
             env.update(extra)
         return env

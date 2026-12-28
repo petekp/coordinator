@@ -156,18 +156,14 @@ def owned_repos(text, cache):
     return fleet.boundary_repos(f"## Boundary\n{owned}", cache)
 
 
-def domain_watch_sources(domain, agents, store=None, *, inbox_enabled=True):
-    """The repos the domain owns, the backlog's text, and the text of the open items in the coordinator's
-    saved inbox."""
+def domain_watch_sources(domain, agents, *, inbox_enabled=True):
+    """The repos the domain owns, the backlog's text, and the titles of the open questions and tasks in the
+    coordinator's inbox."""
     herd = fleet.Fleet(agents=agents)
     text = herd.text(domain)
     coordinator = herd.coordinator_of(domain)
     inbox_text = ""
     if coordinator and inbox_enabled:
-        try:
-            saved = inbox_state.saved_inbox(store or inbox_state.inbox_store()).get(fleet.session_of(coordinator)) or {}
-        except (fleet.CheckError, OSError, ValueError):
-            saved = {}
-        items = ((saved.get("ledger") or {}).get("items")) or []
-        inbox_text = json.dumps(items, ensure_ascii=False)
+        items = inbox_state.open_items(coordinator, inbox_state.summaries_by_session())
+        inbox_text = "\n".join(found["title"] for found in inbox_state.questions_and_tasks_in(items))
     return owned_repos(text, herd.checkouts), text, inbox_text

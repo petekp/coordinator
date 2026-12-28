@@ -28,6 +28,7 @@ import sys
 os.environ.setdefault("COORDINATOR_CONFIG_DEFER_LOAD", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import inbox_state  # noqa: E402
 
 TOOLS_TIMEOUT_SECONDS = 5
 
@@ -100,7 +101,6 @@ def detect_environment(config_path: Path) -> dict:
 
     claude_agents_supported = bool(claude_info["installed"] and _check_exit_zero([claude_info["path"], "agents", "--help"]))
     gh_authenticated = bool(gh_info["installed"] and _check_exit_zero([gh_info["path"], "auth", "status"]))
-    inbox_stores = [str(p) for p in sorted((Path.home() / ".claude" / "plugins" / "store").glob("inbox_*.json"))]
 
     cfg_valid = True
     cfg_error = None
@@ -127,7 +127,7 @@ def detect_environment(config_path: Path) -> dict:
             "gh": {**gh_info, "authenticated": gh_authenticated},
         },
         "in_herdr_session": bool(os.environ.get("HC_TERMINAL_ID")),
-        "inbox_stores": inbox_stores,
+        "inbox_installed": inbox_state.is_installed(),
         "config_file": {
             "path": str(config_path),
             "exists": config_path.is_file(),
@@ -217,6 +217,13 @@ def cmd_check(path: Path) -> int:
         return 2
     status = "present" if path.is_file() else "not created (using defaults)"
     print(f"VALID {path} ({status})")
+    raw, _ = _read_raw_overrides(path)
+    layers = [("", raw), *((f"{group}.{name}.", layer) for group in ("profiles", "domains")
+                           for name, layer in (raw.get(group) or {}).items())]
+    ignored = [f"{prefix}inbox_store" for prefix, layer in layers if "inbox_store" in layer]
+    if ignored:
+        print(f"IGNORED {' and '.join(ignored)}: Inbox's summaries have one folder, so no setting names it. "
+              f"Remove with --unset {' '.join(ignored)}")
     return 0
 
 

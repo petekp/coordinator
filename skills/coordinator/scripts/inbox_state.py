@@ -1,94 +1,181 @@
 """
-What the inbox mod saved for each session: its open questions and tasks,
-and its open findings. Claude Code keeps the mod's state as
-inbox_<source>-<hash>.json; config.py's inbox_store names the file when
-more than one exists.
+What each running session's inbox holds, read from the summaries that Inbox
+documents for other tools in docs/for-other-tools.md of petekp/inbox. Inbox
+removes a session's summary when the session ends, so delegate_end.py keeps
+the open items of a delegate it ends.
+
+Here an item is a dict with kind ("question", "task", "finding", or "ask" for
+one that only a terminal's count shows), title, at (milliseconds since 1970,
+0 when not known), count, and handed_off, true when it waits on the agent.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 from pathlib import Path
 
-from config import CONFIG, CONFIG_FILE
-from fleet import HOME, CheckError, age, session_of
+from fleet import HOME, age, session_of
 
-INBOX_STORES = HOME / ".claude" / "plugins" / "store"
-# SESSION_VERSION in the inbox mod's core/domain/session-version.ts, the shape of each saved session.
-SESSION_VERSION = 1
+SUMMARY_FORMAT = 1
+ITEM_LISTS = ("asks", "findings", "handedOff")
+FINDING = "finding"
+# The other kinds in asks are open in the agent's own app, and are read from its terminal.
+SAVED_ASKS = ("question", "task")
 LIVE_KINDS = ("ask", "dialog", "stopped")
 
 
-def inbox_store() -> Path | None:
-    """The inbox mod's saved state, which Claude Code keeps as inbox_<source>-<hash>.json. None without the inbox."""
-    if CONFIG["inbox_store"]:
-        return Path(CONFIG["inbox_store"]).expanduser()
-    found = sorted(INBOX_STORES.glob("inbox_*.json"))
-    if len(found) > 1:
-        raise CheckError(f"more than one inbox store: {', '.join(map(str, found))}. "
-                         f"Name the one to read as inbox_store in {CONFIG_FILE}")
-    return found[0] if found else None
+def read_json(path: Path):
+    """The file's JSON, or None when there is no file or it cannot be read."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
-def store_to_read(named: str | None, enabled: bool) -> Path | None:
-    """The store the command's --inbox-store names, else the inbox mod's own when the config leaves the inbox on."""
-    if named:
-        return Path(named)
-    return inbox_store() if enabled else None
+def as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
 
 
-def is_installed(store: Path | None) -> bool:
-    """The inbox mod's saved state exists, so the inbox holds the asks."""
-    return store is not None and store.is_file()
+def as_list(value) -> list:
+    return value if isinstance(value, list) else []
 
 
-def saved_inbox(store: Path | None) -> dict:
-    """Each session's saved inbox, by session id. A session saved in another version is left out, as if unsaved."""
-    if store is None or not store.is_file():
-        return {}
-    return {key[2:]: value for key, value in json.loads(store.read_text()).items()
-            if key.startswith("s:") and value.get("version", SESSION_VERSION) == SESSION_VERSION}
+def state_home() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state")
 
 
-def saved_at(record: dict) -> dt.datetime | None:
-    """When the inbox saved a question, task or finding. None for one saved before the inbox kept the time."""
-    return dt.datetime.fromtimestamp(record["at"] / 1000, dt.timezone.utc) if record.get("at") else None
+def summaries_folder() -> Path:
+    return state_home() / "inbox" / "summaries"
+
+
+def inbox_plugins() -> list[Path]:
+    """The folders Claude Code loads Inbox from: a marketplace's, or a named plugin folder."""
+    folders = []
+    installed = as_dict(read_json(HOME / ".claude" / "plugins" / "installed_plugins.json"))
+    for name, entries in as_dict(installed.get("plugins")).items():
+        if name.startswith("inbox@"):
+            folders += [Path(str(entry.get("installPath") or "")) for entry in map(as_dict, as_list(entries))]
+    settings = as_dict(read_json(HOME / ".claude" / "settings.json"))
+    named = (os.environ.get("CLAUDE_CODE_PLUGIN_DIRS")
+             or as_dict(settings.get("env")).get("CLAUDE_CODE_PLUGIN_DIRS") or "")
+    for folder in filter(None, str(named).split(os.pathsep)):
+        manifest = as_dict(read_json(Path(folder).expanduser() / ".claude-plugin" / "plugin.json"))
+        if manifest.get("name") == "inbox":
+            folders.append(Path(folder).expanduser())
+    return folders
+
+
+def is_installed() -> bool:
+    """Codex and other apps load Inbox from their own places, and show it by its summaries."""
+    return bool(inbox_plugins() or any(summaries_folder().glob("*.json")))
+
+
+def holds_the_asks(inbox_setting: str) -> bool:
+    """Inbox is installed and the config's inbox setting leaves it on, so it, not the notes, holds the asks."""
+    return inbox_setting != "off" and is_installed()
+
+
+def read_summaries() -> list[dict]:
+    """Every summary, in any format, the last written one last."""
+    found = []
+    for path in summaries_folder().glob("*.json"):
+        try:
+            written = path.stat().st_mtime
+        except OSError:
+            continue
+        summary = read_json(path)
+        if isinstance(summary, dict):
+            found.append((written, path.name, summary))
+    return [summary for _, _, summary in sorted(found, key=lambda entry: entry[:2])]
+
+
+def session_id(summary: dict) -> str:
+    return str(summary.get("sessionId") or "")
+
+
+def summaries_by_session() -> dict[str, dict]:
+    return {session_id(summary): summary for summary in read_summaries()}
+
+
+def summary_of(agent: dict, summaries: dict[str, dict]) -> dict | None:
+    return summaries.get(agent.get("inbox_session") or session_of(agent))
+
+
+def why_not_known(summary: dict | None) -> str:
+    """Why the summary does not say everything its session holds open. Empty when it does."""
+    if summary is None:
+        return "Inbox keeps no summary of its session"
+    if summary.get("format") != SUMMARY_FORMAT:
+        return f"its summary has format {summary.get('format')}, and Coordinator reads format {SUMMARY_FORMAT}"
+    missing = [name for name in ITEM_LISTS if not isinstance(summary.get(name), list)]
+    if missing == ["handedOff"]:
+        return "an older Inbox wrote its summary, without what waits on the agent"
+    return f"its summary has no {' or '.join(missing)} list" if missing else ""
 
 
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+def item(entry: dict, kind: str, *, handed_off: bool = False, count: int = 1) -> dict:
+    at = entry.get("at")
+    return dict(kind=kind, title=str(entry.get("title") or ""), at=at if isinstance(at, (int, float)) else 0,
+                count=count, handed_off=handed_off)
+
+
+def open_items(agent: dict, summaries: dict[str, dict]) -> list[dict]:
+    """What the agent's inbox holds open, as far as its summary and its terminal's labels say. The labels stand in
+    for asks without a readable summary, and for findings they count beyond those the summary lists."""
+    summary = summary_of(agent, summaries) or {}
+    if summary.get("format") != SUMMARY_FORMAT:
+        summary = {}
+    asks, findings, handed_off = (list(map(as_dict, as_list(summary.get(name)))) for name in ITEM_LISTS)
+    items = [item(ask, ask["kind"]) for ask in asks if ask.get("kind") in SAVED_ASKS]
+    if not isinstance(summary.get("asks"), list) and agent["inbox_asks"]:
+        items.append(item({"title": agent["inbox_status"]}, "ask", count=agent["inbox_asks"]))
+    items += [item(finding, FINDING) for finding in findings]
+    items += [item(entry, entry["kind"], handed_off=True) for entry in handed_off
+              if entry.get("kind") in (*SAVED_ASKS, FINDING)]
+    shown = agent.get("inbox_findings", 0)
+    unlisted = shown - len(findings_in(items))
+    if unlisted > 0:
+        title = f"{plural(unlisted, 'finding')} not in an Inbox summary; its terminal shows {shown}"
+        items.append(item({"title": title}, FINDING, count=unlisted))
+    return items
+
+
+def items_in_record(record: dict) -> list[dict]:
+    """The items delegate_end.py saved in a delegate's ended record, none for one made before it saved them."""
+    return [item(entry, str(entry.get("kind")), count=entry.get("count", 1))
+            for entry in map(as_dict, as_list(record.get("open_items")))]
+
+
+def findings_in(items: list[dict]) -> list[dict]:
+    return [found for found in items if found["kind"] == FINDING]
+
+
+def questions_and_tasks_in(items: list[dict]) -> list[dict]:
+    return [found for found in items if found["kind"] != FINDING]
+
+
+def waiting_on_the_user(items: list[dict]) -> list[dict]:
+    """The questions and tasks the user has not answered or handed to the agent."""
+    return [found for found in questions_and_tasks_in(items) if not found["handed_off"]]
+
+
+def line_of(found: dict) -> str:
+    if found["kind"] == "ask":
+        return f"not in an Inbox summary; its terminal shows {plural(found['count'], 'ask')}: {found['title']}"
+    return f"{found['kind']}: {found['title']}"
+
+
+def added_at(found: dict) -> dt.datetime | None:
+    """When the item was added. None when not known."""
+    return dt.datetime.fromtimestamp(found["at"] / 1000, dt.timezone.utc) if found["at"] else None
+
+
 def waited(ask: dict, now: dt.datetime) -> str:
     """How long an ask has waited: "now" for what the terminal shows now, "?" for one saved without a time."""
     return age(ask["since"], now) if ask["since"] or ask["kind"] not in LIVE_KINDS else "now"
-
-
-def open_findings(saved_session: dict | None) -> list[dict]:
-    """The findings a session's saved inbox holds open."""
-    return list(((saved_session or {}).get("ledger") or {}).get("findings") or [])
-
-
-def findings_of(agent: dict, saved_session: dict | None) -> list[dict]:
-    """The agent's open findings: the saved ones, and one standing for any more its terminal's inbox.findings counts."""
-    findings = [dict(finding, count=1) for finding in open_findings(saved_session)]
-    unsaved = agent.get("inbox_findings", 0) - len(findings)
-    if unsaved > 0:
-        findings.append(dict(title=f"{plural(unsaved, 'finding')} not saved by the inbox; its terminal shows "
-                                   f"{agent['inbox_findings']}", count=unsaved))
-    return findings
-
-
-def inbox_items(agent: dict, store: Path | None = None) -> list[tuple[int, str]]:
-    """What the agent's inbox holds, as (how many, line): its saved questions and tasks, else its terminal's count
-    of asks, then its findings."""
-    saved = saved_inbox(store or inbox_store()).get(session_of(agent))
-    if saved:
-        held = [(1, f"{item['kind']}: {item.get('ask') or item.get('title')}") for item in saved["ledger"]["items"]]
-    elif agent["inbox_asks"]:
-        held = [(agent["inbox_asks"], f"not saved by the inbox; its terminal shows {plural(agent['inbox_asks'], 'ask')}: "
-                                      f"{agent['inbox_status']}")]
-    else:
-        held = []
-    return held + [(finding["count"], f"finding: {finding.get('title')}") for finding in findings_of(agent, saved)]

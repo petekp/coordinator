@@ -40,8 +40,7 @@ Urgent events:
   settled <agent> blocked        stopped on a dialog or a question
   settled <agent> error          stopped on an error: read its terminal
                                  A settled line ends with · <n> findings in
-                                 its inbox when its saved inbox holds open
-                                 findings.
+                                 its inbox when that holds open findings.
   pr <repo>#<n> merged|closed    the PR left the open state
   pr <repo>#<n> checks failure   checks finished and failed
   pr <repo>#<n> merge conflict   the PR conflicts with its base, so its
@@ -104,9 +103,9 @@ Other events:
   issue <number> · <title> · <url>
                                  with --domain: an open issue was created in
                                  a repo the domain owns, and neither the
-                                 backlog nor an open item in the coordinator's
-                                 saved inbox names it. watch_issues.py says
-                                 how. Each issue prints once.
+                                 backlog nor the title of an open question or
+                                 task in the coordinator's inbox names it.
+                                 watch_issues.py says how. Each issue prints once.
   pr <owner>/<repo>#<n> opened by <login> · <title> · <url>
                                  with --domain: another GitHub account than
                                  the signed-in one opened a pull request in a
