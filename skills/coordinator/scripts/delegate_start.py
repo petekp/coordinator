@@ -95,6 +95,7 @@ import live_without_status  # noqa: E402
 from brief_additions import add_points_request, add_report_section, add_shell_commands_line  # noqa: E402
 from fleet import CheckError  # noqa: E402
 from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
+from restore_transcript import ensure_transcript  # noqa: E402
 
 CLAUDE_CODE_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 CLAUDE_CODE_MODELS = ("sonnet", "opus", "fable")
@@ -219,9 +220,9 @@ def main() -> int:
             raise CheckError(f"a live agent is already named {args.name}")
         if args.resume and any(fleet.session_of(a) == args.resume for a in herd.agents):
             raise CheckError(f"session {args.resume} is already running")
-        if args.resume and not fleet.transcript_of(args.resume):
-            raise CheckError(f"no transcript for session {args.resume}")
         effective = config.effective_config(domain)
+        if args.resume:
+            ensure_transcript(args.resume, effective["restore_transcript_command"])
         if not coordinator.get("space"):
             raise CheckError(f"terminal {coordinator['address']} has no herdr.space label, so the new tab has no space to open in")
 

@@ -43,6 +43,7 @@ DEFAULTS = {
     "keep_running": [],
     "delegate_claude_args": [],
     "delegate_env": {},
+    "restore_transcript_command": [],
     "inbox_store": None,
     "notes_limit_kb": None,
     "done_limit_kb": None,
@@ -63,7 +64,7 @@ DEPRECATED_KEYS = {"pr_limits", "delegate_codex_overrides", "runtime"}
 # The deprecated keys a profile or a domain could once set.
 DEPRECATED_OVERRIDE_KEYS = {"runtime"}
 
-STRING_LIST_KEYS = {"keep_running", "delegate_claude_args", "user_names", "open_ask_patterns"}
+STRING_LIST_KEYS = {"keep_running", "delegate_claude_args", "restore_transcript_command", "user_names", "open_ask_patterns"}
 BLOCKED_CLAUDE_FLAGS = ("--session-id", "--resume", "-r", "--continue", "-c", "--name", "-n", "--bg", "--background")
 ENUM_VALUES = {
     "github": {"auto", "on", "off"},

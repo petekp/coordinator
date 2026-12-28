@@ -219,6 +219,9 @@ esac
         self.assertEqual(ended_json["brief"], str(brief.resolve()))
 
         # Resume restores durable assignment and removes ended record
+        transcripts = self.sb.root / ".claude" / "projects" / "demo"
+        transcripts.mkdir(parents=True, exist_ok=True)
+        (transcripts / f"{sess_id}.jsonl").write_text("{}\n")
         resumed_cmd = self.sb.run_script(
             COORD_SCRIPTS / "delegate_end.py", "--resume", "d1",
             env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)},
