@@ -14,7 +14,9 @@ BRIEF_TEMPLATE = Path(__file__).resolve().parent.parent / "brief.md"
 SHELL_COMMANDS_LINE = (
     "Claude Code's permission check stops for the user's answer at a shell command it cannot fully parse, such as "
     "`sh -c`, or `rm` on a variable or a glob. Run one literal command per shell call, and put a multi-step check "
-    "in a `.scratch/` script that you run with `sh <file>`."
+    "in a `.scratch/` script that you run with `sh <file>`. It also stops at `rm -r` on a folder your shell is in, so "
+    "`cd` out of it first, and at copying a subagent's `tasks/<id>.output` file, so have the subagent return its text "
+    "and write the file yourself."
 )
 
 POINTS_ENTRY_START = "- each point:"
