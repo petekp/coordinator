@@ -35,7 +35,7 @@ for dir in "$CLAUDE_DIR" "$AGENTS_DIR"; do
     for skill in $SKILLS; do
         link=$dir/$skill
         target=$REPO/skills/$skill
-        if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
+        if [ "$link" -ef "$target" ]; then
             say "already linked: $link"
         elif [ -e "$link" ] || [ -L "$link" ]; then
             say "not linked: $link already exists. Move it aside, then run this again."
