@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,6 +24,17 @@ class TestParking(unittest.TestCase):
         parking.split_build_output("/nonexistent", ".scratch/test.log", park, drop)
         self.assertEqual(park, [".scratch/test.log"])
         self.assertEqual(drop, [])
+
+    def test_a_mods_generated_types_are_dropped_and_another_types_folder_is_parked(self):
+        with tempfile.TemporaryDirectory() as worktree:
+            for path in ("mod/.claude-plugin/types/api.d.ts", "mod/notes/types/mine.md"):
+                file = Path(worktree) / path
+                file.parent.mkdir(parents=True)
+                file.write_text("x")
+            park, drop = [], []
+            parking.split_build_output(worktree, "mod", park, drop)
+        self.assertEqual(park, ["mod/notes"])
+        self.assertEqual(drop, ["mod/.claude-plugin/types"])
 
 
 class TestPrsAndEnded(unittest.TestCase):
