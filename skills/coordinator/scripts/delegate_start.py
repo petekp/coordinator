@@ -222,7 +222,7 @@ def main() -> int:
             raise CheckError(f"session {args.resume} is already running")
         effective = config.effective_config(domain)
         if args.resume:
-            ensure_transcript(args.resume, effective["restore_transcript_command"])
+            ensure_transcript(args.resume, effective)
         if not coordinator.get("space"):
             raise CheckError(f"terminal {coordinator['address']} has no herdr.space label, so the new tab has no space to open in")
 

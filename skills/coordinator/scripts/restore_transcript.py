@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 
 from check_error import CheckError
-from claude_transcripts import transcript_of
+from claude_transcripts import HOME, claude_transcript
 
 SECONDS_TO_RESTORE = 120
 
 
-def ensure_transcript(session: str, restore_command: list[str]) -> None:
+def ensure_transcript(session: str, settings: dict) -> None:
     """Run the restore_transcript_command setting when the transcript is missing. Raise CheckError if it stays missing."""
-    if transcript_of(session):
+    delegate_env = {**os.environ, **settings["delegate_env"]}
+    claude_folder = Path(delegate_env.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+    if claude_transcript(session, claude_folder):
         return
-    missing = f"no transcript for session {session} in ~/.claude/projects"
+    missing = f"no transcript for session {session} in {claude_folder / 'projects'}"
+    restore_command = settings["restore_transcript_command"]
     if not restore_command:
         raise CheckError(f"{missing}. If a tool of yours moved or compressed it, put it back and run this again. The "
                          "config key restore_transcript_command names a command that does so")
@@ -27,6 +31,6 @@ def ensure_transcript(session: str, restore_command: list[str]) -> None:
         raise CheckError(f"{missing}, and restore_transcript_command failed: {error}") from error
     if done.returncode != 0:
         raise CheckError(f"{missing}, and `{shown}` exited {done.returncode}: {(done.stderr or done.stdout).strip()}")
-    if not transcript_of(session):
+    if not claude_transcript(session, claude_folder):
         raise CheckError(f"{missing}, also after `{shown}`")
     print(f"restored the transcript of session {session}")

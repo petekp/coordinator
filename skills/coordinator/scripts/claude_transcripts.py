@@ -28,13 +28,9 @@ def claude_code_version(session_id: str) -> str:
     return "?"
 
 
-def claude_transcript(session_id: str) -> str | None:
-    paths = glob.glob(str(HOME / f".claude/projects/*/{session_id}.jsonl")) if session_id else []
+def claude_transcript(session_id: str, claude_folder: Path = HOME / ".claude") -> str | None:
+    paths = glob.glob(str(claude_folder / f"projects/*/{session_id}.jsonl")) if session_id else []
     return max(paths, key=os.path.getmtime) if paths else None
-
-
-def transcript_of(session_id: str) -> str | None:
-    return claude_transcript(session_id)
 
 
 def lines_from_the_end(path: str):
