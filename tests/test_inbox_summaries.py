@@ -16,7 +16,6 @@ class TestInboxSummaries(unittest.TestCase):
     def setUp(self):
         self.sb = Sandbox({"github": "off"})
         self.addCleanup(self.sb.cleanup)
-        self.sb.install_inbox()
         self.sb.write_notes("demo", "# demo\n\n## Boundary\nOwns.\n\n## Open\n\n## Done\n")
         self.coordinator = make_terminal("t1", None, "demo", "idle", role="coordinator")
         self.coordinator["labels"]["inbox.session"] = "sess-t1"
@@ -135,22 +134,76 @@ esac
         self.sb.write_summary("sess-d1")
         for flags in modes:
             self.assertNotIn("Not fully known", self.status_text(*flags, HC_TERMINAL_ID="t1"))
-        self.run_codex(**{"inbox.session": "sess-codex"})
+
+    def without_an_inbox_label(self) -> None:
+        del self.delegate["labels"]["inbox.session"]
+        self.delegate["labels"]["fleet.session"] = "sess-d1"
+
+    def test_a_claude_code_delegate_has_inbox_by_its_label_its_summary_or_the_settings(self):
+        no_summary = "Inbox keeps no summary of its session"
+        self.sb.install_inbox(enabled=False)
+        self.assert_refused(no_summary)
+        self.without_an_inbox_label()
+        self.sb.write_summary("another")
         self.assertEqual(self.status()["inbox_not_known"], [])
+        self.assert_ended()
+        summary = self.sb.write_summary("sess-d1", handedOff=[self.question("Being fixed", kind="finding")])
+        self.assert_refused("finding: Being fixed")
+        summary.write_text(json.dumps({"format": 1, "sessionId": "sess-d1", "asks": [], "findings": []}))
+        self.assert_refused("an older Inbox wrote its summary")
+        summary.unlink()
+        self.sb.install_inbox()
+        self.assertEqual(self.status()["inbox_not_known"], ["d1"])
+        self.assert_refused(no_summary)
+
+    def test_a_codex_delegate_has_inbox_by_its_label_its_summary_or_another_codex_summary(self):
+        no_summary = "Inbox keeps no summary of its session"
+        self.sb.install_inbox()
+        self.run_codex()
+        self.assert_refused(no_summary)
+        del self.delegate["labels"]["inbox.session"]
+        self.run_codex(**{"codex.session": "sess-d1"})
+        self.assertEqual(self.status()["inbox_not_known"], [])
+        self.assert_ended()
+        summary = self.sb.write_summary("sess-d1", client="codex", format=2)
+        self.assert_refused("its summary has format 2")
+        summary.unlink()
         self.sb.write_summary("another", client="codex")
         self.assertEqual(self.status()["inbox_not_known"], ["d1"])
+        self.assert_refused(no_summary)
 
-    def test_inbox_disabled_in_claude_code_blocks_no_claude_code_delegate(self):
-        self.sb.install_inbox(enabled=False)
-        self.assert_ended()
-        self.sb.write_summary("another", client="codex")
-        self.sb.write_summary("sess-d1", format=2)
+    def test_a_labelled_delegate_whose_summary_is_malformed_is_refused(self):
+        summary = self.sb.write_summary("sess-d1")
+        summary.write_text("{")
+        for run_program in (lambda: None, self.run_codex):
+            run_program()
+            self.assertEqual(self.status()["inbox_not_known"], ["d1"])
+            self.assert_refused("Inbox keeps no summary of its session")
+
+    def test_an_inbox_loaded_from_a_named_plugin_folder_counts_as_installed(self):
+        self.without_an_inbox_label()
+        folder = self.sb.root / "inbox-folder"
+        (folder / ".claude-plugin").mkdir(parents=True)
+        (folder / ".claude-plugin" / "plugin.json").write_text('{"name": "inbox"}')
+        named = {"CLAUDE_CODE_PLUGIN_DIRS": f"{self.sb.root}{os.pathsep}{folder}"}
         self.assertEqual(self.status()["inbox_not_known"], [])
-        self.assert_ended()
-        self.sb.write_summary("sess-d1", asks=[self.question("Merge it?")])
-        self.assert_ended()
-        self.sb.write_summary("sess-d1", client="antigravity", asks=[self.question("Merge it?")])
-        self.assert_refused("question: Merge it?")
+        self.assertEqual(self.status(**named)["inbox_not_known"], ["d1"])
+        (self.sb.root / ".claude").mkdir()
+        (self.sb.root / ".claude" / "settings.json").write_text(json.dumps({"env": named}))
+        self.assertEqual(self.status()["inbox_not_known"], ["d1"])
+
+    def test_the_issue_watcher_leaves_out_an_issue_that_a_question_in_the_coordinators_inbox_names(self):
+        self.sb.write_summary("sess-t1", asks=[self.question("Fix #7 first?")])
+        watched = self.sb.run_python(f"""
+import json, fleet, watch_issues
+agents = [fleet.as_agent(json.loads({json.dumps(self.coordinator)!r}))]
+_, notes, inbox = watch_issues.domain_watch_sources("demo", agents)
+issues = [dict(number=n, title="Broken", url="u", createdAt="2026-01-01T00:00:00Z") for n in (7, 8)]
+now = {self.now / 1000}
+seen = {{"org/app": {{"read_at": now, "numbers": {{}}}}}}
+print(watch_issues.opened_lines({{"org/app"}}, seen, now, lambda slug, cutoff: (issues, None), notes, inbox)[0])
+""")
+        self.assertEqual(watched.stdout.strip(), "['issue 8 · Broken · u']", watched.stderr)
 
     def test_ending_refuses_for_an_ask_a_finding_and_what_the_user_handed_to_the_agent(self):
         for lists, text in (({"asks": [self.question("Merge it?")]}, "question: Merge it?"),
@@ -173,13 +226,10 @@ esac
         self.assert_refused("an older Inbox wrote its summary", "question: Merge it?")
         self.assert_ended("--relayed")
 
-    def test_ending_needs_no_flag_when_nothing_is_open_or_inbox_is_absent_or_off(self):
-        summary = self.sb.write_summary("sess-d1")
+    def test_ending_needs_no_flag_when_nothing_is_open_or_inbox_is_off(self):
+        self.sb.write_summary("sess-d1")
         self.assert_ended()
-        shutil.rmtree(self.sb.root / ".claude")
-        summary.unlink()
-        self.assert_ended()
-        self.sb.install_inbox()
+        self.sb.write_summary("sess-d1", format=2)
         self.assert_refused()
         config = json.loads(self.sb.config_path.read_text())
         self.sb.config_path.write_text(json.dumps(dict(config, inbox="off")))

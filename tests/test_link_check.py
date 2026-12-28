@@ -33,7 +33,8 @@ class TestLinkCheck(unittest.TestCase):
         path.write_text(json.dumps(value))
         return path
 
-    def install_tools(self, goal_field: str = "goal"):
+    def install_tools(self, goal_field: str = "goal", program: str = "claude",
+                      labels: dict[str, dict] | None = None):
         self.write_json(".claude/plugins/installed_plugins.json", {"plugins": {"inbox@inbox": [
             {"installPath": str(self.home / "inbox-plugin")}]}})
         for session in SESSIONS:
@@ -45,8 +46,8 @@ class TestLinkCheck(unittest.TestCase):
         terminals = [dict(address=f"t{n}", agent="claude-code", state="live") for n, _ in enumerate(SESSIONS)]
         cases = []
         for listed, session in zip(terminals, SESSIONS):
-            got = dict(address=listed["address"], foreground={"argv": ["claude", "--resume", session]},
-                       labels={"inbox.needs-you": "1", "inbox.findings": "1"}, status={"state": "idle"})
+            got = dict(address=listed["address"], foreground={"argv": [program, "--resume", session]},
+                       labels={"inbox.needs-you": "1", "inbox.findings": "1", **(labels or {}).get(session, {})}, status={"state": "idle"})
             cases.append(f"  'get {listed['address']}') echo '{json.dumps(got)}' ;;")
         self.sb.write_stub("hc", "\n".join(
             ['case "$1 $2" in', f"  'ls --json') echo '{json.dumps(dict(terminals=terminals))}' ;;", *cases, "esac"]))
@@ -79,6 +80,13 @@ class TestLinkCheck(unittest.TestCase):
         self.assertEqual(links["coordinator", "inbox", "question counts on terminals"]["state"], "works")
         self.assertEqual(links["vignette", "inbox", "session goals"]["state"], "works")
         self.assertEqual(links["inbox", "herdr", "terminals"]["state"], "not known")
+
+    def test_counts_are_found_on_codex_terminals_whose_fleet_session_is_not_the_one_inbox_knows(self):
+        self.install_tools(program="codex", labels={
+            session: {"fleet.session": f"made-by-fleet-{session}", "inbox.session": session} for session in SESSIONS})
+        link = self.check()[1]["coordinator", "inbox", "question counts on terminals"]
+        self.assertEqual(link["state"], "works", link)
+        self.assertIn("4 of 4", link["detail"])
 
     def test_herdr_that_is_not_running_is_left_alone(self):
         self.install_tools()

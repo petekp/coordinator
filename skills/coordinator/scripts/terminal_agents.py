@@ -38,6 +38,7 @@ def as_agent(terminal: dict) -> dict:
         parent=terminal.get("parent"),
         session=session_of_terminal(terminal),
         inbox_session=inbox_session_of_terminal(terminal),
+        has_inbox_label=bool(labels.get("inbox.session")),
         program=program_of(terminal),
         agent_in_foreground=agent_started_from_its_shell(terminal),
         role=labels.get("fleet.role"),

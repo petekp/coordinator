@@ -46,6 +46,7 @@ class TestEndWithRunningJobs(unittest.TestCase):
         self.record = self.sb.state_dir / "ended" / "sess-d1.json"
         self.delegate = make_terminal("t2", "d1", "demo", "done")
         self.delegate["labels"]["inbox.session"] = "sess-d1"
+        self.sb.write_summary("sess-d1")
         self.save("t1.json", make_terminal("t1", None, "demo", "done", role="coordinator"))
         self.save("t2.json", self.delegate)
         self.machines("machines.json", m2="connected")

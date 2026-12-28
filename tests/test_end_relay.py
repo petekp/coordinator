@@ -32,7 +32,6 @@ esac
                                   env_extra={"HC_TERMINAL_ID": "t1", "HOME": str(self.sb.root)})
 
     def test_delegate_end_refuses_a_delegate_with_an_open_finding_until_relayed(self):
-        self.sb.install_inbox()
         self.sb.write_summary("sess-d1", findings=[{"title": "Clock skips an hour", "at": 0}])
         res = self.end_d1()
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -46,7 +45,6 @@ esac
         self.assertIn("not in an Inbox summary; its terminal shows 1 ask: Merge it?", res.stdout)
         self.assertIn("finding: 2 findings not in an Inbox summary; its terminal shows 2", res.stdout)
         one_finding = [{"title": "Clock skips an hour", "at": 0}]
-        self.sb.install_inbox()
         self.sb.write_summary("sess-d1", findings=one_finding)
         res = self.end_d1({"inbox.findings": "3"})
         self.assertIn("d1's inbox holds 3 items:", res.stdout)
@@ -56,6 +54,7 @@ esac
         self.assertIn("finding: 1 finding not in an Inbox summary; its terminal shows 1", res.stdout)
 
     def test_delegate_end_refuses_a_delegate_whose_report_lists_findings_until_relayed(self):
+        self.sb.write_summary("sess-d1")
         work = self.sb.root / "wt"
         (work / ".scratch").mkdir(parents=True)
         report = work / ".scratch" / "REPORT.md"
@@ -95,6 +94,7 @@ esac
         self.assertEqual(nothing_to_relay.returncode, 0, nothing_to_relay.stdout + nothing_to_relay.stderr)
 
     def test_delegates_sharing_a_folder_are_read_by_their_brief_label(self):
+        self.sb.write_summary("sess-d1")
         work = self.sb.root / "wt"
         briefs = work / ".scratch" / "d1"
         briefs.mkdir(parents=True)

@@ -81,9 +81,9 @@ def is_installed() -> bool:
 
 
 def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
-    """Whether the app the agent runs in has Inbox."""
-    client = client_of(summary_of(agent, summaries) or {})
-    if client != CLAUDE_CODE_CLIENT:
+    """Whether the agent has Inbox: its own label or summary shows it, or else its app loads Inbox."""
+    shows_inbox = agent.get("has_inbox_label") or summary_of(agent, summaries) is not None
+    if shows_inbox:
         return True
     if agent.get("program") == CODEX:
         return any(client_of(summary) == CODEX_CLIENT for summary in summaries.values())
