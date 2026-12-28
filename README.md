@@ -149,9 +149,10 @@ asks about the rest. The agent asks at install whether to keep the check.
 In the projects list, right-click a session and choose "Copy session reference".
 Tell another agent what you want, such as "coordinate with", and paste. The
 pasted line names the session, its project and its folder, and says how to
-message it with `hc send`, read its screen with `hc read` and get an answer. It
-also works in an agent outside Herdr on the same computer, such as Antigravity,
-which can't be messaged back and reads the answer from the session's screen.
+message it with `hc send`, read its screen with `hc read` and get an answer.
+Paste it into an agent on the computer you copied it on: the address works only
+there. The agent can run outside Herdr, as Antigravity does. It can't be
+messaged back, so it reads the answer from the session's screen.
 
 ### Show your machines under the projects list
 

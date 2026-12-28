@@ -10,6 +10,9 @@ import { PALETTE } from "./tile.js";
 
 const WIDTH = 220;
 const SWATCHES_ACROSS = 6;
+// Host names by machine name, which the coordinator-pane mod looks up.
+const HOSTS_KEY = "coordinator.machine-hosts";
+const THIS_COMPUTER = "";
 
 const colorsHeight = (count) => HEADING_HEIGHT + Math.ceil(count / SWATCHES_ACROSS) * SWATCH_HEIGHT + RULE_HEIGHT;
 
@@ -77,8 +80,9 @@ export class RowMenu {
     if (!this.menu.terminal) return [];
     const copy = (_e, cx) => {
       const { session, terminal, name: project } = this.menu;
-      const folder = terminals().find((x) => x.address === terminal)?.cwd;
-      cx.write_to_clipboard(sessionReference({ session, terminal, project, folder, home: home() }));
+      const folder = panes().find((p) => p.terminal === terminal)?.cwd;
+      const host = shared(HOSTS_KEY)?.[THIS_COMPUTER];
+      cx.write_to_clipboard(sessionReference({ session, terminal, project, folder, home: home(), host }));
       closeMenu();
       notify({ title: "Copied", body: `Paste it into another agent to point it at ${session}.` });
     };
