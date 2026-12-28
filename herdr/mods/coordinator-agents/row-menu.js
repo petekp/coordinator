@@ -1,14 +1,18 @@
-// A row's right-click menu in the projects list: rename, recolor, close, "Make lead" and "Copy message command".
+// A row's right-click menu in the projects list: rename, recolor, close, "Make lead" and "Copy session reference".
 
-import { hc, notify, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { hc, home, notify, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
 import { openIconMenu } from "./icon-menu.js";
 import { COUNT, LABEL, indexOf, palette } from "./colors.js";
 import { FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, SWATCH_HEIGHT, closeMenu, heading, item, menuFrame, menuIcon, rule, swatches } from "./menu-parts.js";
 import { canLead } from "./projects.js";
+import { sessionReference } from "./session-reference.js";
 import { PALETTE } from "./tile.js";
 
 const WIDTH = 220;
 const SWATCHES_ACROSS = 6;
+// Host names by machine name, which the coordinator-pane mod looks up.
+const HOSTS_KEY = "coordinator.machine-hosts";
+const THIS_COMPUTER = "";
 
 const colorsHeight = (count) => HEADING_HEIGHT + Math.ceil(count / SWATCHES_ACROSS) * SWATCH_HEIGHT + RULE_HEIGHT;
 
@@ -59,12 +63,6 @@ function closeSession(menu) {
   else run("tab.close", { id: place.tab });
 }
 
-// What an agent in another app needs to message the session. It names itself because `hc` adds the
-// sender only for a session in Herdr.
-const messageCommand = ({ session, terminal }) => `To send a message to "${session}", a session in Herdr, run this in a terminal on the same Mac:
-
-hc send ${terminal} 'From <your app>: <your message>'`;
-
 export class RowMenu {
   constructor(menu) {
     this.menu = menu;
@@ -81,11 +79,14 @@ export class RowMenu {
   copyItems(t) {
     if (!this.menu.terminal) return [];
     const copy = (_e, cx) => {
-      cx.write_to_clipboard(messageCommand(this.menu));
+      const { session, terminal, name: project } = this.menu;
+      const folder = panes().find((p) => p.terminal === terminal)?.cwd;
+      const host = shared(HOSTS_KEY)?.[THIS_COMPUTER];
+      cx.write_to_clipboard(sessionReference({ session, terminal, project, folder, home: home(), host }));
       closeMenu();
-      notify({ title: "Copied", body: `Paste it into an agent in another app to let it message ${this.menu.session}.` });
+      notify({ title: "Copied", body: `Paste it into another agent to point it at ${session}.` });
     };
-    return [item(t, { id: "copy-message-command", icon: menuIcon(t, "terminal"), label: "Copy message command", click: copy })];
+    return [item(t, { id: "copy-session-reference", icon: menuIcon(t, "terminal"), label: "Copy session reference", click: copy })];
   }
 
   command(t, id, icon, label, command, args) {
