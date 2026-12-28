@@ -54,7 +54,9 @@ the delegate, because hc has no way to end a terminal only when it has no jobs.
 Resuming starts the same session in a new terminal and tab with the same
 name and tab label, in the delegate's folder, with the delegate flags. It
 runs the cap check first, since a resumed delegate counts toward your three.
-Send the delegate its work afterwards. A Codex delegate resumes with
+Send the delegate its work afterwards. When its Claude Code transcript is no
+longer where Claude Code keeps it, the config key restore_transcript_command is run
+to put it back; without one, resuming refuses. A Codex delegate resumes with
 `codex resume <its Codex session id>` when its terminal had the label
 codex.session, which codex_session_hook.py sets. Without that label the
 refusal says how to resume it with `codex resume` in its folder.

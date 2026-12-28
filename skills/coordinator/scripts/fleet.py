@@ -48,7 +48,6 @@ from claude_transcripts import (
     last_response,
     parse_time,
     transcript_marks,
-    transcript_of,
 )
 from config import CONFIG, CONFIG_FILE
 from notes_files import NOTES_DIR, DomainFiles, domain_files, domains_in, open_and_later, section_text, why_not_a_domain

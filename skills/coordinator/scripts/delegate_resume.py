@@ -12,6 +12,7 @@ import config  # noqa: E402
 import fleet  # noqa: E402
 import live_without_status  # noqa: E402
 from fleet import CheckError  # noqa: E402
+from restore_transcript import ensure_transcript  # noqa: E402
 
 
 class Refused(Exception):
@@ -74,6 +75,8 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
         return 0
     if not Path(record["cwd"]).is_dir():
         raise Refused(f"{name}'s folder is gone: {record['cwd']}. Its session is {record['session']}")
+    if not runs_codex:
+        ensure_transcript(record["session"], effective)
     cap = subprocess.run([sys.executable, str(Path(__file__).with_name("delegate_cap.py")), "--resuming", name],
                          capture_output=True, text=True)
     if cap.returncode != 0:
