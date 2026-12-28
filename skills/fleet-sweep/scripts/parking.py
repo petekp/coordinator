@@ -14,14 +14,18 @@ BUILD_OUTPUT = {
     "coverage", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     ".swiftpm", "Pods", ".expo", "out", ".cache", ".vercel", "test-results", "playwright-report",
     ".svelte-kit", ".parcel-cache", "storybook-static", ".source", "generated", ".DS_Store",
-    ".eslintcache", "DerivedData",
+    ".eslintcache", "DerivedData", "test-dist",
 }
+# Claude Code writes a mod's API types here each time it loads the mod.
+BUILD_OUTPUT_PATHS = (".claude-plugin/types",)
 BUILD_FILE = re.compile(r"(\.log|\.tsbuildinfo|next-env\.d\.ts|\.pyc)$")
 
 
 def is_build_output(rel):
     """Files a build makes again, which removing a worktree drops instead of parking."""
-    return any(part in BUILD_OUTPUT for part in rel.split("/")) or bool(BUILD_FILE.search(rel))
+    parts = rel.strip("/").split("/")
+    in_a_known_path = any(f"/{path}/" in f"/{'/'.join(parts)}/" for path in BUILD_OUTPUT_PATHS)
+    return in_a_known_path or any(part in BUILD_OUTPUT for part in parts) or bool(BUILD_FILE.search(rel))
 
 
 def mark_parked(folder):
@@ -41,8 +45,8 @@ def split_build_output(worktree, rel, park, drop):
         return
     full = os.path.join(worktree, rel)
     holds_build_output = os.path.isdir(full) and not os.path.islink(full) and any(
-        is_build_output(name)
-        for _, subdirs, files in os.walk(full) for name in subdirs + files
+        is_build_output(os.path.relpath(os.path.join(folder, name), worktree))
+        for folder, subdirs, files in os.walk(full) for name in subdirs + files
     )
     if not holds_build_output:
         park.append(rel)
