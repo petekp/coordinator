@@ -210,7 +210,7 @@ def main() -> int:
             record(dict(entry, decision="refused: cap"))
             allowed = False
         elif args.parked:
-            problem = parked_offers.use(herd, slots, entries, domain, now, int(start_holds_its_slot))
+            problem = parked_offers.use(slots, entries, domain, now, int(start_holds_its_slot))
             print(f"REFUSED  {coordinator}: no parked start, {problem}" if problem
                   else f"ALLOWED  {coordinator}: {counts}; parked work")
             record(dict(entry, decision="refused: parked") if problem else dict(entry, decision="allowed", adds=True))

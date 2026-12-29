@@ -10,15 +10,36 @@ from tests.helpers import COORD_SCRIPTS, Sandbox, make_terminal
 from tests.start_case import LISTED_COORDINATOR, StartCase
 
 CLAIM = """
-import json, parked_offers
+import json, parked_offers, slot_queue
+slot_queue.watcher_can_wake = lambda domain: domain in {awake!r}
 parked_offers.watcher_can_offer = lambda domain: True
 print(json.dumps(parked_offers.OfferWatch({domain!r}).claim({agents!r})))
 """
+USE = """
+import time, fleet, parked_offers, slot_queue
+slot_queue.watcher_can_wake = lambda domain: True
+now = time.time()
+entries = slot_queue.read_entries(now)
+slots = slot_queue.Slots(fleet.Fleet(agents=[]), entries, now)
+print(parked_offers.use(slots, entries, "app", now, 0))
+"""
+NEXT_FOR_WEB = """
+import json, parked_offers
+parked_offers.watcher_running = lambda state: True
+print(json.dumps(parked_offers.OfferWatch("web").claim([])))
+"""
+WATCH_ONCE = """
+import sys, fleet_watch
+fleet_watch.GATHER_SECONDS = fleet_watch.NON_URGENT_GAP_SECONDS = 0
+sys.argv = ["fleet_watch.py", "--domain", "app"]
+sys.exit(fleet_watch.main())
+"""
 
 
-def agent(address: str, domain: str, parked: bool = False, status: str = "working", role: str | None = None) -> dict:
+def agent(address: str, domain: str, parked: bool = False, status: str = "working", role: str | None = None,
+          still_running: str = "") -> dict:
     return {"address": address, "name": address, "domain": domain, "status": status, "tab_label": "", "role": role,
-            "session": "", "task": None, "parked": "yes" if parked else None, "still_running": "",
+            "session": "", "task": None, "parked": "yes" if parked else None, "still_running": still_running,
             "only_waiting": False, "status_since": None}
 
 
@@ -37,8 +58,22 @@ class TestOffers(unittest.TestCase):
     def tearDown(self):
         self.sb.cleanup()
 
-    def claim(self, domain: str, agents: list | None = None) -> list[str]:
-        res = self.sb.run_python(CLAIM.format(domain=domain, agents=agents or []))
+    def configure(self, **settings) -> None:
+        self.sb.config_path.write_text(json.dumps({**json.loads(self.sb.config_path.read_text()), **settings}))
+
+    def log(self, decision: str, domain: str = "web") -> None:
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with (self.sb.state_dir / "cap-checks.jsonl").open("a") as log:
+            log.write(json.dumps({"at": at, "coordinator": f"coordinator-{domain}", "decision": decision}) + "\n")
+
+    def offered(self, domain: str, ago: float, used_ago: float | None = None) -> None:
+        now = time.time()
+        used = None if used_ago is None else now - used_ago
+        self.record.write_text(json.dumps(
+            {"domains": {domain: {"offered": now - ago, "used": used}}, "day": "", "starts": 0}))
+
+    def claim(self, domain: str, agents: list | None = None, awake: tuple = ("web",)) -> list[str]:
+        res = self.sb.run_python(CLAIM.format(domain=domain, agents=agents or [], awake=awake))
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(res.stdout)
 
@@ -68,12 +103,57 @@ class TestOffers(unittest.TestCase):
         finished = agent("t4", "app", parked=True, status="done")
         self.assertEqual(len(self.claim("app", [agent("t2", "x"), agent("t3", "app"), finished])), 1)
 
-    def test_no_offer_while_a_coordinator_waits_for_a_slot(self):
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        entry = {"at": now, "coordinator": "coordinator-web", "decision": "refused: global_cap"}
-        (self.sb.state_dir / "cap-checks.jsonl").write_text(json.dumps(entry) + "\n")
-        self.assertEqual(self.claim("app", [agent("t2", "web", status="done", role="coordinator")]), [])
+    def test_only_a_waiter_that_could_get_a_turn_stops_offers(self):
+        self.log("refused: global_cap")
+        self.assertEqual(self.claim("app"), [])
+        self.configure(domains={"web": {"max_working_delegates": 1}})
+        self.assertEqual(len(self.claim("app", [agent("t2", "web")])), 1, "a waiter at its own limit")
+        self.record.unlink()
+        self.assertEqual(len(self.claim("app", awake=())), 1, "a waiter no watcher can wake")
+
+    def test_an_offer_cut_short_by_the_line_is_neither_passed_nor_a_turn(self):
         self.assertEqual(len(self.claim("app")), 1)
+        self.log("refused: global_cap")
+        refusal = self.sb.run_python(USE).stdout
+        self.assertIn("another offer follows when slots are free. Do not start this work without --parked", refusal)
+        self.log("left")
+        self.assertEqual(self.claim("web"), [])
+        self.assertEqual(len(self.claim("app")), 1)
+
+    def test_a_skipped_waiter_joining_the_line_does_not_end_an_offer(self):
+        self.assertEqual(len(self.claim("app")), 1)
+        self.log("refused: global_cap")
+        self.assertEqual(self.claim("web", awake=()), [])
+
+    def test_no_offer_to_a_domain_at_its_limit_or_with_a_parked_delegate_unfinished_or_just_started(self):
+        self.configure(parked_offer_domains=["app"])
+        waiting_on_a_shell = agent("t2", "app", parked=True, status="done", still_running="1 shell")
+        self.assertEqual(self.claim("app", [waiting_on_a_shell]), [])
+        self.offered("app", ago=3600, used_ago=60)
+        self.assertEqual(self.claim("app"), [])
+        self.offered("app", ago=3600, used_ago=200)
+        self.assertEqual(len(self.claim("app")), 1)
+        self.record.unlink()
+        self.configure(domains={"app": {"max_working_delegates": 1}})
+        self.assertEqual(self.claim("app", [agent("t2", "app")]), [])
+
+    def test_an_offer_stamped_in_the_future_is_not_open(self):
+        self.offered("app", ago=-3600)
+        self.assertEqual(len(self.claim("web")), 1)
+
+    def test_the_watcher_prints_the_offer_and_other_domains_wait_their_turn_behind_it(self):
+        coordinator = make_terminal("t1", None, "app", "done", role="coordinator")
+        listed = {"address": "t1", "agent": "claude-code", "status": "done"}
+        self.sb.write_stub("hc", f"""case "$1" in
+  ls) echo '{json.dumps({"terminals": [listed]})}' ;;
+  get) echo '{json.dumps(coordinator)}' ;;
+esac
+""")
+        self.configure(github="off", inbox="off")
+        watched = self.sb.run_python(WATCH_ONCE, env_extra={"HC_TERMINAL_ID": "t1"})
+        self.assertIn("parked offer · 2 parked items ready", watched.stdout, watched.stderr)
+        self.record.unlink()
+        self.assertEqual(json.loads(self.sb.run_python(NEXT_FOR_WEB).stdout), [])
 
     def test_the_daily_number_and_an_unreadable_record_stop_offers(self):
         today = time.strftime("%Y-%m-%d")
@@ -124,6 +204,20 @@ class TestParkedStart(StartCase):
         self.assertEqual(self.saved(), (1, True))
         again = self.start_claude(worktree, "--parked")
         self.assertEqual(again.returncode, 1, again.stdout)
+
+    def test_a_parked_start_under_an_open_offer_never_takes_the_last_slot(self):
+        self.sb.config_path.write_text(json.dumps(
+            {**json.loads(self.sb.config_path.read_text()), "max_global_working_delegates": 1}))
+        coordinator = json.dumps(make_terminal("t1", None, "demo", "done", role="coordinator"))
+        self.sb.write_stub("hc", f"""case "$1" in
+  ls) echo '{json.dumps({"terminals": [LISTED_COORDINATOR]})}' ;;
+  get) echo '{coordinator}' ;;
+esac
+""")
+        self.offer()
+        refused = self.sb.run_script(COORD_SCRIPTS / "delegate_cap.py", "--starting", "d1", "--parked",
+                                     env_extra={"HC_TERMINAL_ID": "t1"})
+        self.assertIn("parked work needs 2 free global slots, and 1 is free", refused.stdout, refused.stderr)
 
     def test_new_work_changes_no_parked_count_and_a_failed_parked_start_keeps_the_offer(self):
         _, worktree = self.make_repo()

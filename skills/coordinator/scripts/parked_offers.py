@@ -6,8 +6,8 @@ domain in the config's parked_offer_domains offers such work to its
 coordinator with one "parked offer" line, and delegate_start.py --parked takes
 the offer up. An offer is made only when all of these hold:
 
-  - no coordinator waits in slot_queue.py's line. One whose terminal is gone,
-    or whose notes are, does not count;
+  - no coordinator that could get a turn now waits in slot_queue.py's line.
+    One that the line skips does not count;
   - at least two global slots are free, so parked work never takes the last;
   - the domain is under its max_working_delegates and has no parked delegate
     with unfinished work: working, blocked, starting, or with tasks running;
@@ -15,9 +15,11 @@ the offer up. An offer is made only when all of these hold:
     time, across all domains;
   - no other offer is open.
 
-An offer is open for 30 minutes. A coordinator joining the line ends it. A
-domain whose offer passes unused gets no other for 4 hours after that. Among
-the domains that qualify, the one offered longest ago, or never, is next.
+An offer is open for 30 minutes. A coordinator that could get a turn joining
+the line ends it sooner, and its domain may be offered again as soon as the
+conditions hold, in the same place among the domains. A domain whose offer runs
+its 30 minutes unused gets no other for 4 hours after that. Among the domains
+that qualify, the one offered longest ago, or never, is next.
 
 All watchers share <state_dir>/parked-offers.json, read and written under the
 cap check's lock. While it cannot be read, there is no offer and no parked
@@ -77,6 +79,7 @@ def load() -> dict | None:
         return None
     try:
         offers_hold = all(is_time(one["offered"]) and (one["used"] is None or is_time(one["used"]))
+                          and is_time(one.get("before", 0))
                           for one in data["domains"].values())
         counts_hold = isinstance(data["day"], str) and type(data["starts"]) is int and data["starts"] >= 0
     except (KeyError, TypeError, AttributeError):
@@ -92,31 +95,46 @@ def starts_today(record: dict, now: float) -> int:
     return record["starts"] if record["day"] == day_of(now) else 0
 
 
-def joined_the_line_since(entries: list[dict], since: float) -> bool:
-    return any(entry.get("decision") in slot_queue.JOINS_THE_LINE and entry["at"] >= int(since) for entry in entries)
+def cut_by_the_line(offer: dict, entries: list[dict], slots: slot_queue.Slots) -> bool:
+    """A coordinator that could get a turn joined the slot line while the offer was open and unused."""
+    if offer["used"] is not None:
+        return False
+    opened, closes = int(offer["offered"]), offer["offered"] + OFFER_SECONDS
+    joined = {slot_queue.domain_of(entry) for entry in entries
+              if entry.get("decision") in slot_queue.JOINS_THE_LINE and opened <= entry["at"] < closes}
+    return any(name and (name in slots.turns or name not in slots.skipped) for name in joined)
 
 
-def is_open(offer: dict, entries: list[dict], now: float) -> bool:
+def is_open(offer: dict, entries: list[dict], slots: slot_queue.Slots, now: float) -> bool:
     unused = offer["used"] is None
-    in_time = now - offer["offered"] < OFFER_SECONDS
-    return unused and in_time and not joined_the_line_since(entries, offer["offered"])
+    in_time = 0 <= now - offer["offered"] < OFFER_SECONDS
+    return unused and in_time and not cut_by_the_line(offer, entries, slots)
 
 
-def is_quiet(record: dict, domain: str, now: float) -> bool:
+def is_quiet(record: dict, domain: str, entries: list[dict], slots: slot_queue.Slots, now: float) -> bool:
     """The domain's last offer passed unused too recently for another."""
     offer = record["domains"].get(domain)
-    return bool(offer) and offer["used"] is None and now < offer["offered"] + OFFER_SECONDS + QUIET_SECONDS
+    if not offer or offer["used"] is not None or cut_by_the_line(offer, entries, slots):
+        return False
+    return now < offer["offered"] + OFFER_SECONDS + QUIET_SECONDS
+
+
+def turn_of(record: dict, domain: str, entries: list[dict], slots: slot_queue.Slots) -> float:
+    """When the domain last had its turn at an offer, 0 for never. An offer the slot line cut short is no turn."""
+    offer = record["domains"].get(domain)
+    if not offer:
+        return 0
+    return offer.get("before", 0) if cut_by_the_line(offer, entries, slots) else offer["offered"]
 
 
 def unfinished(agent: dict) -> bool:
     return agent.get("status") not in ("idle", "done") or bool(agent.get("still_running"))
 
 
-def why_not(herd: fleet.Fleet, slots: slot_queue.Slots, record: dict, domain: str, now: float,
-            holds: int = 0) -> str | None:
+def why_not(slots: slot_queue.Slots, record: dict, domain: str, now: float, holds: int = 0) -> str | None:
     """Why the domain may not start parked work now, offer aside, or None when it may. holds is the number of
     slots this same start already holds."""
-    if any(name in slots.members and herd.coordinator_of(name) for name in slots.waits):
+    if slots.line or slots.turns:
         return "a coordinator waits for a global slot"
     free = max(0, slots.free + holds)
     if free < FREE_SLOTS_NEEDED:
@@ -135,18 +153,18 @@ def why_not(herd: fleet.Fleet, slots: slot_queue.Slots, record: dict, domain: st
     return None
 
 
-def use(herd: fleet.Fleet, slots: slot_queue.Slots, entries: list[dict], domain: str, now: float,
-        holds: int) -> str | None:
+def use(slots: slot_queue.Slots, entries: list[dict], domain: str, now: float, holds: int) -> str | None:
     """Take up the domain's open offer and count one start, or return why it may not. The caller holds the lock."""
     record = load()
     if record is None:
         return f"{RECORD} cannot be read; delete it to start a new record"
     offer = record["domains"].get(domain)
-    if not offer or not is_open(offer, entries, now):
-        ended_by_the_line = bool(offer) and offer["used"] is None and joined_the_line_since(entries, offer["offered"])
-        ending = ": a coordinator joined the slot line, which ended it" if ended_by_the_line else ""
-        return f"{domain} holds no open parked offer{ending}"
-    problem = why_not(herd, slots, record, domain, now, holds)
+    if offer and cut_by_the_line(offer, entries, slots):
+        return (f"{domain} holds no open parked offer: a coordinator joined the slot line, which ended it. That one "
+                "goes first, and another offer follows when slots are free. Do not start this work without --parked")
+    if not offer or not is_open(offer, entries, slots, now):
+        return f"{domain} holds no open parked offer"
+    problem = why_not(slots, record, domain, now, holds)
     if problem:
         return problem
     record.update(day=day_of(now), starts=starts_today(record, now) + 1)
@@ -194,24 +212,28 @@ def holds_ready_work(domain: str) -> bool:
         return False
 
 
-def is_next(domain: str, agents: list[dict], now: float) -> bool:
-    """An offer may be made now, and this domain is the one to get it."""
+def next_turn(domain: str, agents: list[dict], now: float) -> float | None:
+    """When an offer may be made now and this domain is the one to get it, the turn it had before; else None."""
     record, entries = load(), slot_queue.read_entries(now)
-    if record is None or is_quiet(record, domain, now) or not holds_ready_work(domain):
-        return False
-    if any(is_open(offer, entries, now) for offer in record["domains"].values()):
-        return False
+    if record is None or not holds_ready_work(domain):
+        return None
     herd = fleet.Fleet(agents=agents)
     slots = slot_queue.Slots(herd, entries, now)
-    if why_not(herd, slots, record, domain, now):
-        return False
+    if any(is_open(offer, entries, slots, now) for offer in record["domains"].values()):
+        return None
 
-    def turn(name: str) -> tuple:
-        return (record["domains"].get(name) or {}).get("offered", 0), name
+    def may_have_one(name: str) -> bool:
+        return not is_quiet(record, name, entries, slots, now) and not why_not(slots, record, name, now)
 
-    ahead = [name for name in config.effective_config()["parked_offer_domains"] if turn(name) < turn(domain)]
-    return not any(name in herd.backlogs and not is_quiet(record, name, now) and not why_not(herd, slots, record, name, now)
-                   and holds_ready_work(name) and watcher_can_offer(name) for name in ahead)
+    def place(name: str) -> tuple:
+        return turn_of(record, name, entries, slots), name
+
+    if not may_have_one(domain):
+        return None
+    ahead = [name for name in config.effective_config()["parked_offer_domains"] if place(name) < place(domain)]
+    outranked = any(name in herd.backlogs and may_have_one(name) and holds_ready_work(name) and watcher_can_offer(name)
+                    for name in ahead)
+    return None if outranked else place(domain)[0]
 
 
 def line(domain: str, found: list, now: float) -> str:
@@ -239,7 +261,7 @@ class OfferWatch:
             return
         self.next_check_at = now + CHECK_SECONDS
         try:
-            self.due = is_next(self.domain, agents, now)
+            self.due = next_turn(self.domain, agents, now) is not None
         except Exception:
             self.due = False
 
@@ -254,10 +276,11 @@ class OfferWatch:
                 return []
             with slot_queue.log_lock():
                 now = time.time()
-                if not is_next(self.domain, agents, now):
+                before = next_turn(self.domain, agents, now)
+                if before is None:
                     return []
                 record = load()
-                record["domains"][self.domain] = {"offered": now, "used": None}
+                record["domains"][self.domain] = {"offered": now, "used": None, "before": before}
                 save_json_atomic(RECORD, record)
             return [line(self.domain, found, now)]
         except Exception:

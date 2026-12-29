@@ -139,7 +139,8 @@ names the oldest `wakes: slot` item. `<scripts>/parked.py <domain> --ready`
 lists them all. Within 30 minutes, start it with `delegate_start.py --parked`,
 with the ready items that touch the same files or screen in one brief, and move
 them to Open. When you have a reason not to, let the offer pass: you get no
-other for 4 hours.
+other for 4 hours. When the same wake asks you to keep or drop items, ask that
+first: an offer can name one of them.
 
 The watcher prints one `wake` line when a `closed` or `release` trigger happens.
 Move the item to Open or take the trigger out. An item parked on a trigger that
