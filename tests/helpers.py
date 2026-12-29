@@ -1,4 +1,5 @@
-"""Shared test fixtures: temp config/state dirs and stub hc/gh binaries."""
+"""Shared test fixtures: temp config/state dirs and stub hc/gh binaries. No test reaches the real gh, whose telemetry
+process can write into a sandbox while it is being deleted."""
 from __future__ import annotations
 
 import json
@@ -12,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COORD_SCRIPTS = ROOT / "skills" / "coordinator" / "scripts"
 SWEEP_SCRIPTS = ROOT / "skills" / "fleet-sweep" / "scripts"
+GH_SIGNED_OUT = 4
 POINTS = "## Points\n\n- Save the form. It shows \"Saved\".\n\n"
 
 
@@ -59,6 +61,7 @@ class Sandbox:
         if config_overrides:
             cfg.update(config_overrides)
         self.config_path.write_text(json.dumps(cfg))
+        self.write_stub("gh", f"exit {GH_SIGNED_OUT}\n")
 
     def cleanup(self) -> None:
         self._tmp.cleanup()
