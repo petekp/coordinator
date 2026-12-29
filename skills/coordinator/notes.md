@@ -43,8 +43,8 @@ Code's memory folder is out of the scripts' reach.
   named person, PR or check. Its text is its state now and what to do when
   the wait ends.
 - An item is in Later when nothing is in flight. Its first line gives its
-  title and what wakes it, such as a date, a merge or the user's yes,
-  because that line is all a start shows.
+  title, and a trigger says what wakes it, such as a date, a merge or the
+  user's yes. A start shows only those two. See Triggers.
 - An `Ask:` and a delegate's handle are only ever in Open.
 - A yes the user gave for one night or one plan goes in its item. Standing
   yes holds only what governs every later case.
@@ -102,6 +102,7 @@ The second file, `search-later.md`:
 ## Later
 
 - **Synonyms from the support log.** Wakes on the user's yes (03-11: "maybe later").
+  wakes: user
 - **Re-measure ranking.** Wakes when #198 merges. due: 2026-04-01
 
 ## Done
@@ -119,6 +120,28 @@ themselves.
 
 A new domain starts with both files: the notes file with its four sections,
 and the second file with `## Later` and `## Done`, each empty.
+
+## Triggers
+
+A Later item needs a `due:` mark, or a `wakes:` line of its own, indented like
+its text, in lower case, with nothing else on the line:
+
+- `wakes: release <owner>/<repo> <version>`: that release or a later one, or
+  a version tag when the repo has no releases. Drafts and pre-releases do not
+  count.
+- `wakes: closed <owner>/<repo>#<number>`: that pull request or issue closes.
+- `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`;
+  `wakes: slot`; `wakes: user`; `wakes: event <words>`. The watcher does not
+  act on these yet.
+
+The watcher prints one `wake` line when a `closed` or `release` trigger happens.
+Move the item to Open or take the trigger out. An item parked on a trigger that
+has already printed for another item still in the notes gets no line of its own.
+A release of a repo with over 100 releases or tags may print an hour or more late.
+`wake unchecked` means GitHub lookups of the trigger keep failing, so it may
+have happened: correct the line or gh's access. `<scripts>/parked.py <domain>`
+lists every item's triggers. When the user keeps an item, write
+`kept: YYYY-MM-DD` on a line of its own in it.
 
 ## Writing an item
 
@@ -251,9 +274,10 @@ command:
   When Git tracks the file, it deletes only lines the last commit holds, so
   Git keeps them. Otherwise it first saves them to `<notes_dir>/trims/`.
 - The notes file is over its limit: take the trim steps below.
-- `--resume` hides older Later items, at most once every 7 days: bring the
-  user those items as one question, keep or drop each. Delete the dropped
-  ones, and give each kept one a short first line that names what wakes it.
+- At most once every 7 days each: Later items with no trigger; `wakes:`
+  lines it cannot read; and items to keep or drop, those untouched for 30
+  days and those `--resume` hides with no trigger. Bring the user the last as
+  one question.
 - A file under the older name is a separate file: see "The older name".
 
 ## Trim the notes
@@ -267,8 +291,8 @@ command:
    that section from the notes file. Add a References line that links the
    second file.
 3. Sort Open. Take each finished item out, leaving one line for it in Done.
-   Move each item with nothing in flight to Later, with a first line that
-   names what wakes it. Move each product, design or architecture decision
+   Move each item with nothing in flight to Later, with a title line and a
+   trigger. Move each product, design or architecture decision
    to the project's record, leaving one line and the link in its item. Cut
    each item that stays to its state now. Keep the user's words where they
    are the decision, each `Ask:` sentence, each dated step and each handle.

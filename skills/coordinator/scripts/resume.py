@@ -78,7 +78,7 @@ def later_lines(notes: backlog.Notes) -> str:
     if hidden:
         out.append(f"The {len(hidden)} oldest of its {every} items are not shown here. They start on lines "
                    f"{hidden[0].line} to {hidden[-1].line}. Search that file for them.")
-    return "\n".join(out + [f"- {item.title}" for item in shown])
+    return "\n".join(out + [notes.later_line(item) for item in shown])
 
 
 def later_asks(notes: backlog.Notes) -> str:

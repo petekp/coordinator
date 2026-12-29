@@ -1,4 +1,5 @@
-"""The standing rules the watcher prints after its events: notes over a limit, quiet delegates and Later items to review."""
+"""The standing rules the watcher prints after its events: notes over a limit, parked items that need attention and
+quiet delegates."""
 from __future__ import annotations
 
 import time
@@ -7,35 +8,59 @@ import backlog
 import config
 import end_check
 import fleet
+import parked_items
 
 LATER_REVIEW_EVERY_SECONDS = 7 * 24 * 3600
 
 
-def later_review_lines(notes, domain, reviewed_at, now):
-    """One line asking for a review of the Later items that --resume hides, for a notes file in two files, at most
-    once every LATER_REVIEW_EVERY_SECONDS. It records the time in reviewed_at, which maps each domain to a time."""
-    hidden, shown = notes.later_hidden_and_shown() if notes.two_files else ([], [])
-    last = reviewed_at.get(domain)
-    printed_lately = isinstance(last, (int, float)) and 0 <= now - last < LATER_REVIEW_EVERY_SECONDS
-    if not hidden or printed_lately:
-        return []
-    reviewed_at[domain] = now
-    return [f"in your notes, --resume hides the oldest {len(hidden)} of {len(hidden) + len(shown)} Later items · "
-            f"Bring the user those {len(hidden)}, which start on lines {hidden[0].line} to {hidden[-1].line} of "
-            f"{notes.files.later}, as one question: keep or drop each."]
+def parked_rules(notes, domain, reviewed_at, now):
+    """(key, line) for each weekly line about parked items that is due. reviewed_at maps each key to the time its
+    line was last printed, which the caller records once the line is out. The review comes last: it runs git blame."""
+    def due(key):
+        last = reviewed_at.get(key)
+        return not (isinstance(last, (int, float)) and 0 <= now - last < LATER_REVIEW_EVERY_SECONDS)
+
+    checks = [(f"{domain} untriggered", lambda read: parked_items.untriggered_line(read.items)),
+              (f"{domain} unreadable",
+               lambda read: parked_items.unreadable_line(domain, read.items, read.open_fences)),
+              (domain, lambda read: parked_items.review_line(notes, read.items, now))]
+    waiting = [(key, make) for key, make in checks if due(key)]
+    if not waiting:
+        return
+    read = parked_items.read(notes.files)
+    for key, make in waiting:
+        line = make(read)
+        if line:
+            yield key, line
 
 
-def rule_lines(domain, later_reviewed=None):
-    """Standing rules for the domain's coordinator, each with its command."""
+def rule_lines(domain, later_reviewed=None, out=None):
+    """Standing rules for the domain's coordinator, each with its command. out is given each line as it is
+    found, and a weekly line's time is recorded after out returns."""
     herd = fleet.Fleet()
     if domain not in herd.backlogs:
         return []
     notes = backlog.Notes(herd.files(domain))
     reviewed_at = {} if later_reviewed is None else later_reviewed
-    rules = notes.standing_rules() + later_review_lines(notes, domain, reviewed_at, time.time())
-    lines = [f"rule · {rule}" for rule in rules]
+    now = time.time()
+    lines = []
+
+    def give(line):
+        lines.append(line)
+        if out:
+            out(line)
+
+    for rule in notes.standing_rules():
+        give(f"rule · {rule}")
     try:
-        lines += quiet_delegate_lines(herd, domain)
+        for key, rule in parked_rules(notes, domain, reviewed_at, now):
+            give(f"rule · {rule}")
+            reviewed_at[key] = now
+    except Exception:
+        pass
+    try:
+        for line in quiet_delegate_lines(herd, domain):
+            give(line)
     except Exception:
         pass
     return lines

@@ -280,22 +280,25 @@ class TestRuleLinesAndDueDates(unittest.TestCase):
             "seen = {}\n"
             "first = fleet_watch.rule_lines('demo', seen)\n"
             "again = fleet_watch.rule_lines('demo', seen)\n"
-            "seen['demo'] -= 7 * 24 * 3600\n"
+            "seen = {key: time - 7 * 24 * 3600 for key, time in seen.items()}\n"
             "later = fleet_watch.rule_lines('demo', seen)\n"
             "print(json.dumps([first, again, later, resume.resume_text('demo', 'status')]))")
         self.assertEqual(res.returncode, 0, res.stderr)
         first, again, later, resumed = json.loads(res.stdout)
         hidden = re.search(r"The (\d+) oldest of its 30 items are not shown here", resumed)
         self.assertIsNotNone(hidden, resumed)
-        self.assertEqual(len(first), 1)
-        self.assertRegex(first[0], rf"^rule · in your notes, --resume hides the oldest {hidden.group(1)} of 30 Later items · ")
+        self.assertEqual(len(first), 2)
+        self.assertIn("30 Later items have no trigger", first[0])
+        self.assertRegex(first[1], rf"^rule · in your notes, {hidden.group(1)} Later items to keep or drop, "
+                                   rf"{hidden.group(1)} hidden by --resume with no trigger · ")
         self.assertEqual(again, [])
-        self.assertEqual(len(later), 1)
+        self.assertEqual(len(later), 2)
 
     def test_no_later_rule_line_when_nothing_is_hidden_or_the_notes_are_in_one_piece(self):
-        self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n- One.\n- Two.\n\n## Done\n")
+        self.sb.write_notes("demo", "# demo\n\n## Open\n",
+                            "## Later\n\n- One.\n  wakes: user\n- Two.\n  wakes: slot\n\n## Done\n")
         self.assertEqual(self.rule_lines(), [])
-        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n" for i in range(30))
+        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n  wakes: user\n" for i in range(30))
         (self.sb.backlog_dir / "demo-notes.md").write_text("# demo\n\n## Open\n\n## Done\n")
         (self.sb.backlog_dir / "demo-later.md").write_text(f"## Later\n\n{later}\n")
         self.assertEqual(self.rule_lines(), [])
@@ -304,8 +307,8 @@ class TestRuleLinesAndDueDates(unittest.TestCase):
         later = "".join(f"- **Parked {i:03d}** " + "w" * 400 + "\n" for i in range(120))
         self.sb.write_notes("demo", "# demo\n\n## Open\n", f"## Later\n\n{later}\n## Done\n")
         lines = self.rule_lines()
-        self.assertEqual(len(lines), 1)
-        self.assertNotIn("limit", lines[0])
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("limit", "".join(lines))
 
     def test_a_separate_file_under_the_older_name_gets_a_rule_line(self):
         self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n## Done\n")
