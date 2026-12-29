@@ -8,7 +8,9 @@ the offer up. An offer is made only when all of these hold:
 
   - no coordinator that could get a turn now waits in slot_queue.py's line.
     One that the line skips does not count;
-  - at least two global slots are free, so parked work never takes the last;
+  - at least two global slots are free, so parked work never takes the last,
+    and have been for 5 minutes. A paused delegate that wakes up takes its slot
+    back without a check, so a shorter gap is often no room at all;
   - the domain is under its max_working_delegates and has no parked delegate
     with unfinished work: working, blocked, starting, or with tasks running;
   - fewer than parked_starts_per_day parked delegates started today, in local
@@ -22,6 +24,10 @@ in a row counts like an offer that ran out. An offer taken up, or one that runs
 out, starts that count again. A domain whose offer runs its 30 minutes unused
 gets no other for 4 hours after that. Among the domains that qualify, the one
 offered longest ago, or never, is next.
+
+An offer reserves no slot. A start refused because fewer than two are free ends
+the offer, and the domain keeps its turn: it is not quiet, and nothing counts as
+a cut by the line.
 
 A cut is written into the record when first seen and stays. An offer nobody saw
 cut while it was open is judged once, from the log's times.
@@ -54,6 +60,7 @@ OFFER_SECONDS = 30 * 60
 QUIET_SECONDS = 4 * 3600
 CHECK_SECONDS = 60
 FREE_SLOTS_NEEDED = 2
+FREE_FOR_SECONDS = 5 * 60
 CUTS_THAT_COUNT_AS_A_TURN = 2
 
 
@@ -88,7 +95,8 @@ def load() -> dict | None:
                           and is_time(one.get("before", 0)) and type(one.get("cut", False)) is bool
                           and type(one.get("cuts", 0)) is int
                           for one in data["domains"].values())
-        counts_hold = isinstance(data["day"], str) and type(data["starts"]) is int and data["starts"] >= 0
+        counts_hold = (isinstance(data["day"], str) and type(data["starts"]) is int and data["starts"] >= 0
+                       and is_time(data.get("free_since", 0)))
     except (KeyError, TypeError, AttributeError):
         return None
     return data if offers_hold and counts_hold else None
@@ -127,9 +135,25 @@ def judge_cuts(record: dict, entries: list[dict], slots: slot_queue.Slots, now: 
     return changed
 
 
+def note_free_slots(record: dict, slots: slot_queue.Slots, now: float) -> bool:
+    """Write into the record since when enough slots for parked work are free. True when the record changed."""
+    enough = slots.free >= FREE_SLOTS_NEEDED
+    if enough == ("free_since" in record):
+        return False
+    if enough:
+        record["free_since"] = now
+    else:
+        del record["free_since"]
+    return True
+
+
+def free_long_enough(record: dict, now: float) -> bool:
+    return "free_since" in record and now - record["free_since"] >= FREE_FOR_SECONDS
+
+
 def keeps_its_turn(offer: dict) -> bool:
-    """The slot line cut the offer short, and not for the second time in a row."""
-    return offer.get("cut", False) and offer["cuts"] < CUTS_THAT_COUNT_AS_A_TURN
+    """The offer ended early, by the slot line or for want of free slots, and not by the line twice in a row."""
+    return offer.get("cut", False) and offer.get("cuts", 0) < CUTS_THAT_COUNT_AS_A_TURN
 
 
 def is_open(offer: dict, now: float) -> bool:
@@ -158,14 +182,20 @@ def unfinished(agent: dict) -> bool:
     return agent.get("status") not in ("idle", "done") or bool(agent.get("still_running"))
 
 
+def too_few_free(slots: slot_queue.Slots, holds: int = 0) -> str | None:
+    free = max(0, slots.free + holds)
+    if free >= FREE_SLOTS_NEEDED:
+        return None
+    return f"parked work needs {FREE_SLOTS_NEEDED} free global slots, and {free} {'is' if free == 1 else 'are'} free"
+
+
 def why_not(slots: slot_queue.Slots, record: dict, domain: str, now: float, holds: int = 0) -> str | None:
     """Why the domain may not start parked work now, offer aside, or None when it may. holds is the number of
     slots this same start already holds."""
     if slots.line or slots.turns:
         return "a coordinator waits for a global slot"
-    free = max(0, slots.free + holds)
-    if free < FREE_SLOTS_NEEDED:
-        return f"parked work needs {FREE_SLOTS_NEEDED} free global slots, and {free} {'is' if free == 1 else 'are'} free"
+    if shortage := too_few_free(slots, holds):
+        return shortage
     limit = config.effective_config()["parked_starts_per_day"]
     if starts_today(record, now) >= limit:
         return f"the daily number of parked starts, {limit}, is reached"
@@ -194,11 +224,21 @@ def use(slots: slot_queue.Slots, entries: list[dict], domain: str, now: float, h
     if offer and offer["used"] is None and offer.get("cut"):
         follows = ("another offer follows when slots are free" if keeps_its_turn(offer)
                    else "this was the second offer in a row cut short, so the next comes in about 4 hours")
-        return (f"{domain} holds no open parked offer: a coordinator joined the slot line, which ended it. That one "
-                f"goes first, and {follows}. Do not start this work without --parked")
+        return (f"{domain} holds no open parked offer: a coordinator joined the slot line or too few slots were free, "
+                f"which ended it. Other work goes first, and {follows}. Do not start this work without --parked")
     if not offer or not is_open(offer, now):
         return f"{domain} holds no open parked offer"
     problem = why_not(slots, record, domain, now, holds)
+    if problem and problem == too_few_free(slots, holds):
+        offer["cut"] = True
+        record.pop("free_since", None)
+        try:
+            save_json_atomic(RECORD, record)
+        except OSError as error:
+            return f"{RECORD} cannot be written: {error}"
+        return (f"{problem}. This ended the offer, and {domain} keeps its turn: another offer follows once "
+                f"{FREE_SLOTS_NEEDED} have been free for {FREE_FOR_SECONDS // 60} minutes. Keep the brief, and do "
+                "not start this work without --parked")
     if problem:
         return problem
     record.update(day=day_of(now), starts=starts_today(record, now) + 1)
@@ -248,14 +288,17 @@ def holds_ready_work(domain: str) -> bool:
 
 def next_turn(domain: str, agents: list[dict], now: float) -> float | None:
     """When an offer may be made now and this domain is the one to get it, the turn it had before; else None. Records
-    the cuts it sees, so the caller holds the lock."""
+    the cuts and the free slots it sees, so the caller holds the lock."""
     record, entries = load(), slot_queue.read_entries(now)
     if record is None:
         return None
     herd = fleet.Fleet(agents=agents)
     slots = slot_queue.Slots(herd, entries, now)
-    if judge_cuts(record, entries, slots, now):
+    cuts_changed, slots_changed = judge_cuts(record, entries, slots, now), note_free_slots(record, slots, now)
+    if cuts_changed or slots_changed:
         save_json_atomic(RECORD, record)
+    if not free_long_enough(record, now):
+        return None
     if not holds_ready_work(domain) or any(is_open(offer, now) for offer in record["domains"].values()):
         return None
 
@@ -277,9 +320,10 @@ def line(domain: str, found: list, now: float) -> str:
     next_item = found[0][0]
     until = time.strftime("%H:%M", time.localtime(now + OFFER_SECONDS))
     return (f"parked offer · {len(found)} parked item{'s' if len(found) > 1 else ''} ready, next: "
-            f"\"{next_item.title}\" ({next_item.place}) · a slot is free for parked work until {until}: start it with "
+            f"\"{next_item.title}\" ({next_item.place}) · start it by {until} with "
             "delegate_start.py --parked, and put the ready items that touch the same files or screen in one brief · "
-            f"list them: {fleet.SCRIPTS}/parked.py {domain} --ready · if you have a reason not to start it, "
+            f"list them: {fleet.SCRIPTS}/parked.py {domain} --ready · no slot is reserved: a start refused for want of "
+            "free slots keeps your turn, and another offer follows · if you have a reason not to start it, "
             "let the offer pass")
 
 
@@ -319,7 +363,7 @@ class OfferWatch:
                     return []
                 record = load()
                 last = record["domains"].get(self.domain) or {}
-                cuts = last["cuts"] if last.get("cut") else 0
+                cuts = last.get("cuts", 0) if keeps_its_turn(last) else 0
                 record["domains"][self.domain] = {"offered": now, "used": None, "before": before, "cuts": cuts}
                 save_json_atomic(RECORD, record)
             return [line(self.domain, found, now)]

@@ -13,6 +13,7 @@ CLAIM = """
 import json, parked_offers, slot_queue
 slot_queue.watcher_can_wake = lambda domain: domain in {awake!r}
 parked_offers.watcher_can_offer = lambda domain: True
+parked_offers.FREE_FOR_SECONDS = {free_for}
 print(json.dumps(parked_offers.OfferWatch({domain!r}).claim({agents!r})))
 """
 USE = """
@@ -20,7 +21,7 @@ import time, fleet, parked_offers, slot_queue
 slot_queue.watcher_can_wake = lambda domain: domain in {awake!r}
 now = time.time()
 entries = slot_queue.read_entries(now)
-slots = slot_queue.Slots(fleet.Fleet(agents=[]), entries, now)
+slots = slot_queue.Slots(fleet.Fleet(agents={agents!r}), entries, now)
 print(parked_offers.use(slots, entries, {domain!r}, now, 0))
 """
 SIMULATED_DAY = """
@@ -56,11 +57,13 @@ print(json.dumps(offers))
 """
 NEXT_FOR_WEB = """
 import json, parked_offers
+parked_offers.FREE_FOR_SECONDS = 0
 parked_offers.watcher_running = lambda state: True
 print(json.dumps(parked_offers.OfferWatch("web").claim([])))
 """
 WATCH_ONCE = """
-import sys, fleet_watch
+import sys, fleet_watch, parked_offers
+parked_offers.FREE_FOR_SECONDS = 0
 fleet_watch.GATHER_SECONDS = fleet_watch.NON_URGENT_GAP_SECONDS = 0
 sys.argv = ["fleet_watch.py", "--domain", "app"]
 sys.exit(fleet_watch.main())
@@ -103,13 +106,14 @@ class TestOffers(unittest.TestCase):
         self.record.write_text(json.dumps(
             {"domains": {domain: {"offered": now - ago, "used": used}}, "day": "", "starts": 0}))
 
-    def use(self, awake: tuple = ("web",), domain: str = "app") -> str:
-        res = self.sb.run_python(USE.format(awake=awake, domain=domain))
+    def use(self, awake: tuple = ("web",), domain: str = "app", agents: list | None = None) -> str:
+        res = self.sb.run_python(USE.format(awake=awake, domain=domain, agents=agents or []))
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout
 
-    def claim(self, domain: str, agents: list | None = None, awake: tuple = ("web",)) -> list[str]:
-        res = self.sb.run_python(CLAIM.format(domain=domain, agents=agents or [], awake=awake))
+    def claim(self, domain: str, agents: list | None = None, awake: tuple = ("web",),
+              free_for: int = 0) -> list[str]:
+        res = self.sb.run_python(CLAIM.format(domain=domain, agents=agents or [], awake=awake, free_for=free_for))
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(res.stdout)
 
@@ -155,6 +159,34 @@ class TestOffers(unittest.TestCase):
         self.log("left")
         self.assertEqual(self.claim("web"), [])
         self.assertEqual(len(self.claim("app")), 1)
+
+    def test_slots_must_stay_free_for_5_minutes_before_an_offer(self):
+        def minutes_pass(minutes: int) -> None:
+            record = json.loads(self.record.read_text())
+            record["free_since"] -= minutes * 60
+            self.record.write_text(json.dumps(record))
+
+        busy = [agent("t2", "x"), agent("t3", "x"), agent("t4", "x")]
+        self.assertEqual(self.claim("app", free_for=300), [])
+        minutes_pass(4)
+        self.assertEqual(self.claim("web", free_for=300), [])
+        self.assertEqual(self.claim("web", busy, free_for=300), [])
+        self.assertEqual(self.claim("app", free_for=300), [])
+        minutes_pass(6)
+        self.assertEqual(len(self.claim("app", free_for=300)), 1)
+
+    def test_a_start_refused_for_want_of_free_slots_keeps_the_domains_turn_every_time(self):
+        self.offered("app", ago=3600, used_ago=3500)
+        self.configure(parked_offer_domains=["app"])
+        busy = [agent("t2", "x"), agent("t3", "x"), agent("t4", "x")]
+        for attempt in range(3):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(len(self.claim("app")), 1)
+                self.assertIn("This ended the offer, and app keeps its turn", self.use(agents=busy))
+                self.assertIn("holds no open parked offer", self.use())
+                self.assertNotIn("free_since", json.loads(self.record.read_text()))
+        self.assertEqual(len(self.claim("app")), 1)
+        self.assertEqual(self.use().strip(), "None")
 
     def test_a_skipped_waiter_joining_the_line_does_not_end_an_offer(self):
         self.assertEqual(len(self.claim("app")), 1)
