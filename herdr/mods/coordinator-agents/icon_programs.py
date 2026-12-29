@@ -24,6 +24,7 @@ KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "GEMINI_AP
 AGY_ACTIONS = ("command", "write_file", "read_url", "execute_url", "mcp")
 CODEX_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "hooks", "memories")
 AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
+CONVERSATION_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 WRITER = "icon-writer"
 READS_STRANGERS = ("agy", "claude")
 
@@ -104,11 +105,25 @@ def find_agy():
     return agy
 
 
-def forget(agy, conversation, folder):
-    """Deletes a conversation that agy saved. Its own command leaves the transcript, which holds the README."""
-    if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", conversation):
-        run([agy, "conversations", "clean", "--yes", conversation], folder, 20)
+def forget_conversation(agy, printed, folder):
+    """Deletes the conversation that agy opened for this call, and those of its sub-agents.
+
+    agy's own command leaves the transcripts, which hold what was sent. It lists each conversation that it deletes.
+    """
+    opened = next((str(e.get("conversation_id")) for e in events(printed) if e.get("event") == "init"), "")
+    if not re.fullmatch(CONVERSATION_ID, opened):
+        return
+    listed = run([agy, "conversations", "clean", "--yes", opened], folder, 20)
+    for conversation in {opened, *re.findall(rf"^\W*({CONVERSATION_ID})\s", listed, re.M)}:
         shutil.rmtree(os.path.join(os.path.expanduser(AGY_CONVERSATIONS), conversation), ignore_errors=True)
+
+
+def agy_result(printed):
+    """How the call ended: its status, and its answer or its error."""
+    results = [e.get("result") or {} for e in events(printed) if e.get("event") == "result"]
+    if not results:
+        return None, " ".join(line for line in printed.splitlines() if not line.startswith("{"))
+    return results[-1].get("status"), results[-1].get("response") or results[-1].get("error") or ""
 
 
 def ask_agy(instructions, material, folder, picture, seconds):
@@ -123,13 +138,11 @@ def ask_agy(instructions, material, folder, picture, seconds):
     printed = run([agy, "--agent", WRITER, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
                    "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings("read_file"),
                    "-p", material], folder, seconds)
-    said = events(printed)
-    started = next((e for e in said if e.get("event") == "init"), {})
-    forget(agy, str(started.get("conversation_id")), folder)
-    results = [e.get("result") or {} for e in said if e.get("event") == "result"]
-    if not results or results[-1].get("status") != "SUCCESS":
-        raise IconError("agy gave no answer. " + end_of(printed))
-    return results[-1].get("response") or ""
+    forget_conversation(agy, printed, folder)
+    status, answer = agy_result(printed)
+    if status != "SUCCESS":
+        raise IconError("agy gave no answer. " + end_of(answer))
+    return answer
 
 
 def codex_command(folder, picture, *more):

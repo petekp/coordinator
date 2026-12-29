@@ -24,7 +24,7 @@ import uuid
 import zlib
 
 import icon_svg
-from icon_programs import NAMES, IconError, agy_settings, ask, draw_with_codex, end_of, find_agy, run
+from icon_programs import AGY_CONVERSATIONS, NAMES, IconError, agy_result, agy_settings, ask, draw_with_codex, end_of, find_agy, forget_conversation, run
 
 SIZE = 160
 WORKING_SIZE = 512
@@ -39,7 +39,6 @@ AGY_SECONDS, CODEX_SECONDS, SVG_SECONDS = 270, 150, 140
 # The ones that write the best SVG code come first.
 SVG_WRITERS = ("claude", "codex", "agy")
 SEES_PICTURES = ("claude", "codex")
-SAVED_IMAGES = "~/.gemini/antigravity-cli/brain/*/"
 STYLE = "in the glossy, softly lit 3D style of a phone emoji, rich color, smooth rounded volumes"
 SHAPE = "One bold, chunky, simple shape that still reads at 20 pixels. Centered, filling 90% of the frame."
 KEEP_THE_MARK = ("the attached picture is the exact mark to follow: keep its shapes, their number, proportions, angles and arrangement, "
@@ -64,7 +63,7 @@ def request(subject, name, logo):
 
 
 def saved_image(name):
-    found = glob.glob(os.path.expanduser(SAVED_IMAGES) + name + "*")
+    found = glob.glob(os.path.join(os.path.expanduser(AGY_CONVERSATIONS), "*", name + "*"))
     return found[0] if found else None
 
 
@@ -75,17 +74,20 @@ def is_complete(path):
 
 
 def ask_agy(subject, folder, logo, seconds=SECONDS_PER_TRY):
-    """One request. Returns the image's path, or None with what agy said."""
+    """One request. Returns the path of the image in `folder`, or None with what agy said."""
     name = "icon_" + uuid.uuid4().hex[:12]
-    command = [find_agy(), "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
-               "-p", request(subject, name, logo)]
+    agy = find_agy()
+    command = [agy, "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
+               "--output-format", "stream-json", "-p", request(subject, name, logo)]
 
     def finished_image():
         image = saved_image(name)
         return image if image and is_complete(image) else None
-    said = run(command, folder, seconds, is_done=finished_image)
+    printed = run(command, folder, seconds, is_done=finished_image)
     image = finished_image()
-    return (image, "") if image else (None, said)
+    drawn = shutil.copy(image, folder) if image else None
+    forget_conversation(agy, printed, folder)
+    return (drawn, "") if drawn else (None, agy_result(printed)[1])
 
 
 def draw_with_agy(subject, out, folder, logo):

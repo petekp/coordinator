@@ -98,7 +98,7 @@ class ReadPngTest(unittest.TestCase):
 
 class AskAgyTest(unittest.TestCase):
     def test_agy_is_stopped_once_its_picture_is_saved(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as out:
             image = os.path.join(folder, "a.png")
             make_icon.write_png(image, [[(*CORAL, 255)]])
             agy = os.path.join(folder, "agy")
@@ -111,7 +111,8 @@ class AskAgyTest(unittest.TestCase):
                 return image if os.path.exists(pid_file) and os.path.getsize(pid_file) else None
             with mock.patch.dict(os.environ, {"PATH": folder}), \
                     mock.patch.object(make_icon, "saved_image", side_effect=saved):
-                self.assertEqual(make_icon.ask_agy("a kite", folder, None), (image, ""))
+                drawn, _ = make_icon.ask_agy("a kite", out, None)
+            self.assertEqual(make_icon.read_png(drawn), [[(*CORAL, 255)]])
             with open(pid_file) as f, self.assertRaises(ProcessLookupError):
                 os.kill(int(f.read()), 0)
 

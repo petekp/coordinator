@@ -17,7 +17,7 @@ with mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.object(sys,
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">{}</svg>'
 SHAPE = '<path d="M0 0h9v9z" fill="url(#a)"/>'
-CONVERSATION = "11111111-2222-3333-4444-555555555555"
+OPENED, SUB_AGENT, OTHER = (f"{n * 8}-2222-3333-4444-555555555555" for n in "123")
 RECORDS = 'printf "%s\\n" "$*" >> "$HOME/{name}.args"; [ "$2" = --status ] && exit 0; /bin/cat >> "$HOME/{name}.typed"'
 
 
@@ -42,7 +42,7 @@ class StandInsTest(unittest.TestCase):
 
     def install_answering(self, name, answer):
         printed = {
-            "agy": [{"event": "init", "conversation_id": CONVERSATION}, {"event": "result", "result": {"status": "SUCCESS", "response": answer}}],
+            "agy": [{"event": "init", "conversation_id": OPENED}, {"event": "result", "result": {"status": "SUCCESS", "response": answer}}],
             "codex": [{"type": "thread.started", "thread_id": "t1"}, {"type": "item.completed", "item": {"type": "agent_message", "text": answer}}],
             "claude": [{"type": "result", "is_error": False, "result": answer}],
         }[name]
@@ -101,13 +101,15 @@ class DescribeTest(StandInsTest):
         _, out, _ = self.describe("--name=Tidewheel")
         self.assertEqual(json.loads(out)["subject"], "a red kite")
 
-    def test_only_the_conversation_that_agy_opened_is_deleted(self):
+    def test_only_the_conversations_that_agy_opened_are_deleted(self):
         saved = self.path(".gemini", "antigravity-cli", "brain")
-        for conversation in (CONVERSATION, "99999999-2222-3333-4444-555555555555"):
+        for conversation in (OPENED, SUB_AGENT, OTHER):
             os.makedirs(os.path.join(saved, conversation))
         self.install_answering("agy", "a red kite")
+        with open(self.path("agy"), "a") as f:
+            f.write(f'[ "$2" = clean ] && printf "  {OPENED}  1 KB  main  about {OTHER}\\n  └─ {SUB_AGENT}  1 KB  subagent\\n"\nexit 0\n')
         self.describe("--name=Tidewheel")
-        self.assertEqual(os.listdir(saved), ["99999999-2222-3333-4444-555555555555"])
+        self.assertEqual(os.listdir(saved), [OTHER])
 
     def test_an_api_key_is_kept_from_the_programs(self):
         self.install("claude", 'echo "key:$ANTHROPIC_API_KEY" >> "$HOME/claude.typed"')
