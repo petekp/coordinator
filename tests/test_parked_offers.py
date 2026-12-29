@@ -17,11 +17,42 @@ print(json.dumps(parked_offers.OfferWatch({domain!r}).claim({agents!r})))
 """
 USE = """
 import time, fleet, parked_offers, slot_queue
-slot_queue.watcher_can_wake = lambda domain: True
+slot_queue.watcher_can_wake = lambda domain: domain in {awake!r}
 now = time.time()
 entries = slot_queue.read_entries(now)
 slots = slot_queue.Slots(fleet.Fleet(agents=[]), entries, now)
-print(parked_offers.use(slots, entries, "app", now, 0))
+print(parked_offers.use(slots, entries, {domain!r}, now, 0))
+"""
+SIMULATED_DAY = """
+import datetime, json, time, parked_offers, slot_queue
+clock = [time.time()]
+time.time = lambda: clock[0]
+slot_queue.watcher_can_wake = lambda domain: True
+parked_offers.watcher_can_offer = lambda domain: True
+
+
+def log(decision):
+    at = datetime.datetime.fromtimestamp(clock[0], datetime.timezone.utc).isoformat(timespec="seconds")
+    slot_queue.LOG.parent.mkdir(parents=True, exist_ok=True)
+    with slot_queue.LOG.open("a") as out:
+        out.write(json.dumps(dict(at=at, coordinator="coordinator-other", decision=decision)) + "\\n")
+
+
+watches = [parked_offers.OfferWatch(name) for name in ("app", "web")]
+offers, joins, leaves = dict(app=[], web=[]), None, None
+for minute in range(24 * 60):
+    clock[0] += 61
+    if minute == joins:
+        log("refused: global_cap")
+        leaves = minute + 3
+    if minute == leaves:
+        log("left")
+    for watch in watches:
+        watch.poll([])
+        if watch.due and watch.claim([]):
+            offers[watch.domain].append(minute)
+            joins = minute + 2
+print(json.dumps(offers))
 """
 NEXT_FOR_WEB = """
 import json, parked_offers
@@ -72,6 +103,11 @@ class TestOffers(unittest.TestCase):
         self.record.write_text(json.dumps(
             {"domains": {domain: {"offered": now - ago, "used": used}}, "day": "", "starts": 0}))
 
+    def use(self, awake: tuple = ("web",), domain: str = "app") -> str:
+        res = self.sb.run_python(USE.format(awake=awake, domain=domain))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
     def claim(self, domain: str, agents: list | None = None, awake: tuple = ("web",)) -> list[str]:
         res = self.sb.run_python(CLAIM.format(domain=domain, agents=agents or [], awake=awake))
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -114,7 +150,7 @@ class TestOffers(unittest.TestCase):
     def test_an_offer_cut_short_by_the_line_is_neither_passed_nor_a_turn(self):
         self.assertEqual(len(self.claim("app")), 1)
         self.log("refused: global_cap")
-        refusal = self.sb.run_python(USE).stdout
+        refusal = self.use()
         self.assertIn("another offer follows when slots are free. Do not start this work without --parked", refusal)
         self.log("left")
         self.assertEqual(self.claim("web"), [])
@@ -123,7 +159,87 @@ class TestOffers(unittest.TestCase):
     def test_a_skipped_waiter_joining_the_line_does_not_end_an_offer(self):
         self.assertEqual(len(self.claim("app")), 1)
         self.log("refused: global_cap")
-        self.assertEqual(self.claim("web", awake=()), [])
+        self.assertEqual(self.use(awake=()).strip(), "None")
+
+    def test_a_waiter_that_holds_a_turn_stops_offers_and_ends_an_open_one(self):
+        self.assertEqual(len(self.claim("app")), 1)
+        self.log("refused: global_cap")
+        self.log("turn")
+        self.assertIn("which ended it", self.use(awake=()))
+        self.assertEqual(self.claim("app", awake=()), [])
+
+    def test_a_cut_offer_stays_cut_when_the_waiters_watcher_stops_and_starts(self):
+        self.assertEqual(len(self.claim("app")), 1)
+        self.log("refused: global_cap")
+        self.assertEqual(self.claim("web"), [])
+        self.assertIn("which ended it", self.use(awake=()))
+        time.sleep(1.1)
+        self.assertEqual(len(self.claim("app", awake=())), 1)
+        for awake in ((), ("web",)):
+            self.assertEqual(self.claim("web", awake=awake), [])
+
+    def test_a_second_cut_in_a_row_costs_the_domain_its_turn_and_4_hours(self):
+        def cut(domain: str) -> str:
+            self.log("refused: global_cap", "other")
+            answer = self.use(awake=("other",), domain=domain)
+            self.log("left", "other")
+            return answer
+
+        notes(self.sb, "other", "Unlisted")
+        self.claim("app")
+        self.assertIn("another offer follows", cut("app"))
+        time.sleep(1.1)
+        self.assertEqual(len(self.claim("app")), 1)
+        self.assertIn("the next comes in about 4 hours", cut("app"))
+        self.assertEqual(self.claim("app"), [])
+        self.assertEqual(len(self.claim("web")), 1)
+        self.age("web", 5 * 3600)
+        self.age("app", 5 * 3600)
+        self.assertEqual(len(self.claim("web")), 0)
+        self.assertEqual(len(self.claim("app")), 1)
+        self.age("app", 31 * 60)
+        self.assertEqual(len(self.claim("web")), 1)
+
+    def test_an_offer_that_is_taken_up_or_runs_out_starts_the_count_of_cuts_again(self):
+        def cut() -> str:
+            self.log("refused: global_cap", "other")
+            answer = self.use(awake=("other",))
+            self.log("left", "other")
+            return answer
+
+        def offer_again() -> None:
+            time.sleep(1.1)
+            self.assertEqual(len(self.claim("app")), 1)
+
+        def take_up() -> None:
+            self.assertEqual(self.use().strip(), "None")
+            record = json.loads(self.record.read_text())
+            record["domains"]["app"]["used"] -= 200
+            self.record.write_text(json.dumps(record))
+
+        def run_out() -> None:
+            self.age("app", 5 * 3600)
+
+        notes(self.sb, "other", "Unlisted")
+        self.configure(parked_offer_domains=["app"])
+        for end_the_offer in (take_up, run_out):
+            with self.subTest(ended_by=end_the_offer.__name__):
+                self.record.unlink(missing_ok=True)
+                offer_again()
+                self.assertIn("another offer follows", cut())
+                offer_again()
+                end_the_offer()
+                offer_again()
+                self.assertIn("another offer follows", cut())
+
+    def test_over_a_day_of_offers_that_are_all_cut_both_domains_get_some_and_neither_too_many(self):
+        notes(self.sb, "other", "Unlisted")
+        day = self.sb.run_python(SIMULATED_DAY)
+        self.assertEqual(day.returncode, 0, day.stderr)
+        for domain, minutes in json.loads(day.stdout).items():
+            with self.subTest(domain=domain, offered_at=minutes):
+                self.assertGreaterEqual(len(minutes), 4)
+                self.assertLessEqual(len(minutes), 12)
 
     def test_no_offer_to_a_domain_at_its_limit_or_with_a_parked_delegate_unfinished_or_just_started(self):
         self.configure(parked_offer_domains=["app"])

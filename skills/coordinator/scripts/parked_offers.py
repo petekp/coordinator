@@ -16,10 +16,15 @@ the offer up. An offer is made only when all of these hold:
   - no other offer is open.
 
 An offer is open for 30 minutes. A coordinator that could get a turn joining
-the line ends it sooner, and its domain may be offered again as soon as the
-conditions hold, in the same place among the domains. A domain whose offer runs
-its 30 minutes unused gets no other for 4 hours after that. Among the domains
-that qualify, the one offered longest ago, or never, is next.
+the line ends it sooner. After one such cut the domain may be offered again as
+soon as the conditions hold, in the same place among the domains; a second cut
+in a row counts like an offer that ran out. An offer taken up, or one that runs
+out, starts that count again. A domain whose offer runs its 30 minutes unused
+gets no other for 4 hours after that. Among the domains that qualify, the one
+offered longest ago, or never, is next.
+
+A cut is written into the record when first seen and stays. An offer nobody saw
+cut while it was open is judged once, from the log's times.
 
 All watchers share <state_dir>/parked-offers.json, read and written under the
 cap check's lock. While it cannot be read, there is no offer and no parked
@@ -49,6 +54,7 @@ OFFER_SECONDS = 30 * 60
 QUIET_SECONDS = 4 * 3600
 CHECK_SECONDS = 60
 FREE_SLOTS_NEEDED = 2
+CUTS_THAT_COUNT_AS_A_TURN = 2
 
 
 def ready(domain: str) -> list:
@@ -79,7 +85,8 @@ def load() -> dict | None:
         return None
     try:
         offers_hold = all(is_time(one["offered"]) and (one["used"] is None or is_time(one["used"]))
-                          and is_time(one.get("before", 0))
+                          and is_time(one.get("before", 0)) and type(one.get("cut", False)) is bool
+                          and type(one.get("cuts", 0)) is int
                           for one in data["domains"].values())
         counts_hold = isinstance(data["day"], str) and type(data["starts"]) is int and data["starts"] >= 0
     except (KeyError, TypeError, AttributeError):
@@ -95,36 +102,56 @@ def starts_today(record: dict, now: float) -> int:
     return record["starts"] if record["day"] == day_of(now) else 0
 
 
-def cut_by_the_line(offer: dict, entries: list[dict], slots: slot_queue.Slots) -> bool:
-    """A coordinator that could get a turn joined the slot line while the offer was open and unused."""
-    if offer["used"] is not None:
-        return False
+def joined_while_open(offer: dict, entries: list[dict], slots: slot_queue.Slots) -> bool:
+    """A coordinator that could get a turn joined the slot line while the offer was open."""
     opened, closes = int(offer["offered"]), offer["offered"] + OFFER_SECONDS
     joined = {slot_queue.domain_of(entry) for entry in entries
               if entry.get("decision") in slot_queue.JOINS_THE_LINE and opened <= entry["at"] < closes}
     return any(name and (name in slots.turns or name not in slots.skipped) for name in joined)
 
 
-def is_open(offer: dict, entries: list[dict], slots: slot_queue.Slots, now: float) -> bool:
+def judge_cuts(record: dict, entries: list[dict], slots: slot_queue.Slots, now: float) -> bool:
+    """Write into the record each unused offer's cut, or that it ran out uncut. A written verdict is never judged
+    again. True when the record changed."""
+    changed = False
+    for offer in record["domains"].values():
+        if offer["used"] is not None or "cut" in offer:
+            continue
+        cut = joined_while_open(offer, entries, slots)
+        ran_out = now >= offer["offered"] + OFFER_SECONDS
+        if cut or ran_out:
+            offer["cut"] = cut
+            if cut:
+                offer["cuts"] = offer.get("cuts", 0) + 1
+            changed = True
+    return changed
+
+
+def keeps_its_turn(offer: dict) -> bool:
+    """The slot line cut the offer short, and not for the second time in a row."""
+    return offer.get("cut", False) and offer["cuts"] < CUTS_THAT_COUNT_AS_A_TURN
+
+
+def is_open(offer: dict, now: float) -> bool:
     unused = offer["used"] is None
     in_time = 0 <= now - offer["offered"] < OFFER_SECONDS
-    return unused and in_time and not cut_by_the_line(offer, entries, slots)
+    return unused and in_time and not offer.get("cut", False)
 
 
-def is_quiet(record: dict, domain: str, entries: list[dict], slots: slot_queue.Slots, now: float) -> bool:
+def is_quiet(record: dict, domain: str, now: float) -> bool:
     """The domain's last offer passed unused too recently for another."""
     offer = record["domains"].get(domain)
-    if not offer or offer["used"] is not None or cut_by_the_line(offer, entries, slots):
+    if not offer or offer["used"] is not None or keeps_its_turn(offer):
         return False
     return now < offer["offered"] + OFFER_SECONDS + QUIET_SECONDS
 
 
-def turn_of(record: dict, domain: str, entries: list[dict], slots: slot_queue.Slots) -> float:
-    """When the domain last had its turn at an offer, 0 for never. An offer the slot line cut short is no turn."""
+def turn_of(record: dict, domain: str) -> float:
+    """When the domain last had its turn at an offer, 0 for never."""
     offer = record["domains"].get(domain)
     if not offer:
         return 0
-    return offer.get("before", 0) if cut_by_the_line(offer, entries, slots) else offer["offered"]
+    return offer.get("before", 0) if keeps_its_turn(offer) else offer["offered"]
 
 
 def unfinished(agent: dict) -> bool:
@@ -158,11 +185,18 @@ def use(slots: slot_queue.Slots, entries: list[dict], domain: str, now: float, h
     record = load()
     if record is None:
         return f"{RECORD} cannot be read; delete it to start a new record"
+    if judge_cuts(record, entries, slots, now):
+        try:
+            save_json_atomic(RECORD, record)
+        except OSError as error:
+            return f"{RECORD} cannot be written: {error}"
     offer = record["domains"].get(domain)
-    if offer and cut_by_the_line(offer, entries, slots):
+    if offer and offer["used"] is None and offer.get("cut"):
+        follows = ("another offer follows when slots are free" if keeps_its_turn(offer)
+                   else "this was the second offer in a row cut short, so the next comes in about 4 hours")
         return (f"{domain} holds no open parked offer: a coordinator joined the slot line, which ended it. That one "
-                "goes first, and another offer follows when slots are free. Do not start this work without --parked")
-    if not offer or not is_open(offer, entries, slots, now):
+                f"goes first, and {follows}. Do not start this work without --parked")
+    if not offer or not is_open(offer, now):
         return f"{domain} holds no open parked offer"
     problem = why_not(slots, record, domain, now, holds)
     if problem:
@@ -213,20 +247,23 @@ def holds_ready_work(domain: str) -> bool:
 
 
 def next_turn(domain: str, agents: list[dict], now: float) -> float | None:
-    """When an offer may be made now and this domain is the one to get it, the turn it had before; else None."""
+    """When an offer may be made now and this domain is the one to get it, the turn it had before; else None. Records
+    the cuts it sees, so the caller holds the lock."""
     record, entries = load(), slot_queue.read_entries(now)
-    if record is None or not holds_ready_work(domain):
+    if record is None:
         return None
     herd = fleet.Fleet(agents=agents)
     slots = slot_queue.Slots(herd, entries, now)
-    if any(is_open(offer, entries, slots, now) for offer in record["domains"].values()):
+    if judge_cuts(record, entries, slots, now):
+        save_json_atomic(RECORD, record)
+    if not holds_ready_work(domain) or any(is_open(offer, now) for offer in record["domains"].values()):
         return None
 
     def may_have_one(name: str) -> bool:
-        return not is_quiet(record, name, entries, slots, now) and not why_not(slots, record, name, now)
+        return not is_quiet(record, name, now) and not why_not(slots, record, name, now)
 
     def place(name: str) -> tuple:
-        return turn_of(record, name, entries, slots), name
+        return turn_of(record, name), name
 
     if not may_have_one(domain):
         return None
@@ -261,7 +298,8 @@ class OfferWatch:
             return
         self.next_check_at = now + CHECK_SECONDS
         try:
-            self.due = next_turn(self.domain, agents, now) is not None
+            with slot_queue.log_lock():
+                self.due = next_turn(self.domain, agents, now) is not None
         except Exception:
             self.due = False
 
@@ -280,7 +318,9 @@ class OfferWatch:
                 if before is None:
                     return []
                 record = load()
-                record["domains"][self.domain] = {"offered": now, "used": None, "before": before}
+                last = record["domains"].get(self.domain) or {}
+                cuts = last["cuts"] if last.get("cut") else 0
+                record["domains"][self.domain] = {"offered": now, "used": None, "before": before, "cuts": cuts}
                 save_json_atomic(RECORD, record)
             return [line(self.domain, found, now)]
         except Exception:
