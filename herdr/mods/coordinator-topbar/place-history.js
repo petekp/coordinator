@@ -53,7 +53,12 @@ export class PlaceHistory {
 
   record(openPanes, now) {
     const stayedLongEnough = now - this.arrivedAt >= SHORTEST_STAY_MS;
-    if (!this.here || !stayedLongEnough || this.isHereRecorded(openPanes)) return;
+    if (!this.here || !stayedLongEnough) return;
+    if (this.isHereRecorded(openPanes)) {
+      // An open pane takes over from the closed one that stood for its tab, never the other way.
+      if (isPaneOpen(this.here, openPanes)) this.places[this.index] = this.here;
+      return;
+    }
     this.places = [...this.places.slice(0, this.index + 1), this.here].slice(-MOST_PLACES);
     this.index = this.places.length - 1;
   }

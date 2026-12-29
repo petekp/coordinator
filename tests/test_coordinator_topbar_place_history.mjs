@@ -108,6 +108,30 @@ test("split panes in one tab are separate places, and a closed one stands for it
   b.show("a.1");
   assert.deepEqual(b.lit(), { back: false, forward: true });
   assert.equal(b.forward(), "d");
+
+  const used = browser("x", "a.1", "a.2", "a.3");
+  used.show("x");
+  used.show("a.1");
+  used.close("a.1");
+  used.show("a.2");
+  used.show("a.3");
+  assert.equal(used.back(), "a.2");
+
+  const moved = browser("a.1", "a.2", "a.3", "d");
+  moved.show("a.1");
+  moved.show("d");
+  moved.close("a.1");
+  moved.back(0);
+  moved.show("a.2");
+  moved.show("a.3");
+  assert.deepEqual(moved.lit(), { back: true, forward: false });
+
+  const closed = browser("x", "a.1", "a.2", "a.3");
+  for (const pane of ["x", "a.1", "a.2"]) closed.show(pane);
+  closed.close("a.2");
+  closed.show("a.1", 300);
+  closed.show("a.3");
+  assert.equal(closed.back(), "a.1");
 });
 
 test("only the latest 100 places are kept", () => {
