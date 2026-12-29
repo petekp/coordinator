@@ -26,9 +26,9 @@ The window is Herdr's `main` layout with three of its sidebar mods and its pane 
 
 ### Top row
 
-- The row has no Herdr logo or name. Its 26px buttons hold 15px `muted` icons: back and forward at the left, search and the sidebar toggle at the right.
-- Back and forward fade to 40% with nowhere to go, and hide on a sidebar under 236px.
-- On macOS in a window, the row starts 76px from the left to leave room for the window buttons.
+- The row has no Herdr logo or name. Its 26px buttons hold 15px `muted` icons: back and forward at the left, search and sidebar toggle at the right.
+- Back and forward fade to 40% with nowhere to go, and hide under 236px wide.
+- On macOS in a window, the row starts 76px from the left at any zoom, for the window buttons.
 - When a newer version of the layout exists, an 8px dot in `accent` sits left of search, centered in a 26px button. On the rail it waits until the sidebar is widened. Clicking it opens a 340×206px popup. The popup says which version is out and which one is installed, and shows the line "Update the Coordinator layout from herdr.dev/layouts/petekp/coordinator--herdr" with a Copy button. Copy puts that line on the clipboard and closes the popup.
 
 ### Spaces
@@ -278,7 +278,7 @@ This layout adds the rest.
 - The agents mod runs the commands `pane.focus`, `terminal.peek`, `terminal.pin`, `tab.rename`, `layout.hide`, `layout.show` and `layout.resize`.
 - The spaces mod calls `spaces`, `machines`, `panes`, `run`, `openOverlay`, `exec`, `hc`, `theme`, `shared`, `setShared`, `watchFolder`, `window` and `layout`.
 - The spaces mod runs `space.select`, `space.move`, `space.new`, `layout.resize` and `app.settings`. It opens the shipped `menu` mod for a space.
-- The top row calls `theme`, `run`, `window`, `shared`, `setShared`, `layout`, `checking`, `props`, `focused`, `panes`, `nextCommand`, `openOverlay` and `closeOverlay`. It runs `mod.open {name: "picker"}`, `layout.resize`, `pane.focus` and `tab.select`.
+- The top row calls `theme`, `run`, `window`, `shared`, `setShared`, `layout`, `checking`, `props`, `focused`, `panes`, `nextCommand`, `settings`, `openOverlay` and `closeOverlay`. It runs `mod.open {name: "picker"}`, `layout.resize`, `pane.focus` and `tab.select`.
 - The pane header calls `panes`, `props`, `run`, `theme`, `home`, `layout`, `spaces`, `machines`, `exec`, `readTextFile`, `appHome`, `shared`, `setShared` and `checking`. It runs `pane.focus`, `pane.split`, `pane.zoom` and `pane.close`.
 
 ### Programs and files

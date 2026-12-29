@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, window, shared, setShared, layout, checking, props, openOverlay, closeOverlay, focused, panes, nextCommand } from "herdr";
+import { theme, run, window, shared, setShared, layout, checking, props, openOverlay, closeOverlay, focused, panes, nextCommand, settings } from "herdr";
 import { PlaceHistory } from "./place-history.js";
 
 // One more in each pull request that changes the layout for people who have it installed.
@@ -31,6 +31,12 @@ function goTo(place) {
 
 const goBack = () => goTo(history.back(panes(), Date.now()));
 const goForward = () => goTo(history.forward(panes(), Date.now()));
+
+// Acts on the press, because the press also focuses the pane under the pointer.
+function pressOutside(event) {
+  if (event.button === "back") goBack();
+  if (event.button === "forward") goForward();
+}
 
 // Shared, so restarts and other windows skip a check made in the last day. A failed check
 // leaves the key alone, so the next hourly tick tries again.
@@ -63,8 +69,13 @@ const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => sidebarWidth() < 160;
 
-// The width of the macOS window buttons, back, forward, the update dot, search and the toggle.
-const WIDTH_FOR_ALL_BUTTONS = 236;
+// Zoom scales the row but not the macOS window buttons.
+const windowButtonsWidth = () => 76 / settings().zoom;
+// Room for the window buttons, back, forward, the update dot, search and the toggle.
+const widthForAllButtons = () => windowButtonsWidth() + 160;
+const SEARCH_AND_TOGGLE_WIDTH = 70;
+// Gives way on a narrow sidebar, so the toggle stays in view.
+const windowButtonsPadding = () => Math.min(windowButtonsWidth(), sidebarWidth() - SEARCH_AND_TOGGLE_WIDTH);
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
@@ -123,12 +134,13 @@ export default class Topbar extends View {
     const collapsed = narrow();
     const openPanes = panes();
     const at = focused();
-    // No pane has the focus while a window over the layout does.
+    // `pane` is null while a terminal outside the tab's panes has the focus.
     if (at?.pane) history.show({ tab: at.tab, pane: at.pane }, openPanes, Date.now());
     return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
-      .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
-      .on_window_mouse_up("back", goBack).on_window_mouse_up("forward", goForward)
-      .when(sidebarWidth() >= WIDTH_FOR_ALL_BUTTONS, el => el.child(this.button("back", svg("mods/workspace-chrome/chevron-left.svg").size(15), goBack, history.canGoBack(openPanes)))
+      .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(windowButtonsPadding()))
+      .on_mouse_down("back", goBack).on_mouse_down("forward", goForward)
+      .on_mouse_down_out(pressOutside)
+      .when(sidebarWidth() >= widthForAllButtons(), el => el.child(this.button("back", svg("mods/workspace-chrome/chevron-left.svg").size(15), goBack, history.canGoBack(openPanes)))
         .child(this.button("forward", svg("mods/workspace-chrome/chevron-right.svg").size(15), goForward, history.canGoForward(openPanes))))
       .when(!collapsed, el => el.child(div().flex_1()))
       // On the rail the marker waits until the sidebar is widened.
