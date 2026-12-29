@@ -30,7 +30,7 @@ export const isDrawing = (spaceId) => (shared(REQUESTS) ?? {})[spaceId]?.kind ==
 
 const request = (spaceId, wanted) => setShared(REQUESTS, { ...shared(REQUESTS), [spaceId]: wanted });
 // The picture is named here, so a drawing that starts again after a restart makes the same file.
-export const askToDraw = (spaceId, { subject, logo }) => request(spaceId, { kind: "draw", subject, logo, picture: `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png` });
+export const askToDraw = (spaceId, { subject, logo, programs }) => request(spaceId, { kind: "draw", subject, logo, programs, picture: `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png` });
 export const askToRemove = (spaceId) => request(spaceId, { kind: "remove" });
 export const askForLogo = (menu) => setShared(PICKING, menu);
 
@@ -116,11 +116,11 @@ export class IconJobs {
     settle(spaceId, wanted);
   }
 
-  async draw(spaceId, { subject, logo, picture }) {
+  async draw(spaceId, { subject, logo, programs = [], picture }) {
     parse(await readTextFile(file()));
     const isDrawn = (await picturesInFolder()).has(picture);
     if (!isDrawn) {
-      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
+      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, `--with=${programs.join(",")}`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
       const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
       if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
     }

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Draw a project's icon with Nano Banana through the Antigravity CLI (agy).
+"""Draw a project's icon from a description of what it shows.
 
-make_icon.py "<what it shows>" <out.png> [--like <logo.png>]
+make_icon.py [--with=agy,codex,claude] [--like=<logo>] -- "<what it shows>" <out.png>
 
---like gives the model a picture whose shapes the icon follows, such as the project's logo.
+--with names the programs that may be used. Nano Banana through the Antigravity CLI (agy) draws first, then Codex's image
+tool. When neither can, one of the programs writes the icon as SVG code.
+--like gives them a picture whose shapes the icon follows, such as the project's logo.
 
 Prints the saved path. On failure it prints one sentence to stderr and exits 1.
 """
@@ -21,20 +23,27 @@ import time
 import uuid
 import zlib
 
+import icon_svg
+from icon_programs import NAMES, IconError, agy_settings, ask, draw_with_codex, end_of, find, run
+
 SIZE = 160
 WORKING_SIZE = 512
 # How far, in pixels, a soft edge looks for the subject's own color.
 EDGE = 3
+# The most opacity, of 255, that still counts as clear.
+FAINT = 16
 TRIES = 3
 SECONDS_PER_TRY = 120
-# An app opened from the Dock can lack these folders in its PATH. agy's installers use them.
-INSTALL_FOLDERS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
+# Together under the 10 minutes that the projects list gives this script.
+AGY_SECONDS, CODEX_SECONDS, SVG_SECONDS = 270, 150, 140
+# The ones that write the best SVG code come first.
+SVG_WRITERS = ("claude", "codex", "agy")
+SEES_PICTURES = ("claude", "codex")
 SAVED_IMAGES = "~/.gemini/antigravity-cli/brain/*/"
 STYLE = "in the glossy, softly lit 3D style of a phone emoji, rich color, smooth rounded volumes"
-
-
-class IconError(Exception):
-    pass
+SHAPE = "One bold, chunky, simple shape that still reads at 20 pixels. Centered, filling 90% of the frame."
+KEEP_THE_MARK = ("the attached picture is the exact mark to follow: keep its shapes, their number, proportions, angles and arrangement, "
+                 "and change only the material and lighting.")
 
 
 class UnusableImage(IconError):
@@ -42,17 +51,13 @@ class UnusableImage(IconError):
 
 
 def request(subject, name, logo):
-    reference = (
-        f'Pass ImagePaths ["{logo}"]. In the prompt, say that the attached picture is the exact mark to follow: keep its '
-        "shapes, their number, proportions, angles and arrangement, and change only the material and lighting. "
-    ) if logo else ""
+    reference = f'Pass ImagePaths ["{logo}"]. In the prompt, say that {KEEP_THE_MARK} ' if logo else ""
     return (
         f'Have your image-generator subagent call generate_image exactly once, with ImageName "{name}" and '
         'AspectRatio "1:1". No refinement, no second image. Run no shell commands. '
         f"{reference}"
-        f"Prompt for it: One custom emoji of {subject}, {STYLE}. One bold, chunky, simple shape that still reads at "
-        "20 pixels. Centered, filling 90% of the frame. Flat solid BACKGROUND, none of that color in the subject, "
-        "no shadow on the background, no words, no border. "
+        f"Prompt for it: One custom emoji of {subject}, {STYLE}. {SHAPE} Flat solid BACKGROUND, none of that color in the "
+        "subject, no shadow on the background, no words, no border. "
         "In place of BACKGROUND write #00FF00 green background, or #FF00FF magenta background when the subject is usually "
         "green or the description or an attached picture holds any green."
     )
@@ -69,68 +74,90 @@ def is_complete(path):
     return data.endswith(b"\xff\xd9") or data.endswith(b"IEND\xaeB`\x82")
 
 
-def stop(agy):
-    for sign in (signal.SIGTERM, signal.SIGKILL):
-        if agy.poll() is not None:
-            return
-        try:
-            os.killpg(agy.pid, sign)
-            agy.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-
-def find_agy():
-    folders = [os.environ.get("PATH", os.defpath), *map(os.path.expanduser, INSTALL_FOLDERS)]
-    found = shutil.which("agy", path=os.pathsep.join(folders))
-    if not found:
-        raise IconError("The Antigravity CLI (agy) is not installed.")
-    return found
-
-
-def ask_agy(subject, folder, logo):
+def ask_agy(subject, folder, logo, seconds=SECONDS_PER_TRY):
     """One request. Returns the image's path, or None with what agy said."""
     name = "icon_" + uuid.uuid4().hex[:12]
-    log_path = os.path.join(folder, name + ".log")
-    command = [find_agy(), "--model", "gemini-4-neon-low", "--print-timeout", f"{SECONDS_PER_TRY}s", "-p", request(subject, name, logo)]
-    with open(log_path, "w") as log:
-        agy = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
-    deadline = time.monotonic() + SECONDS_PER_TRY
-    try:
-        while time.monotonic() < deadline:
-            has_ended = agy.poll() is not None
-            image = saved_image(name)
-            if image and is_complete(image):
-                return image, ""
-            if has_ended:
-                break
-            time.sleep(0.5)
-    finally:
-        stop(agy)
-    with open(log_path) as log:
-        return None, log.read()
+    command = [find("agy"), "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
+               "-p", request(subject, name, logo)]
+
+    def finished_image():
+        image = saved_image(name)
+        return image if image and is_complete(image) else None
+    said = run(command, folder, seconds, is_done=finished_image)
+    image = finished_image()
+    return (image, "") if image else (None, said)
 
 
-def draw(subject, out, folder, logo=None):
+def draw_with_agy(subject, out, folder, logo):
     """Asks again when the model is busy or its picture has no plain background to cut out."""
-    problem = None
+    problem = IconError("agy took too long.")
+    deadline = time.monotonic() + AGY_SECONDS
     for attempt in range(TRIES):
-        image, said = ask_agy(subject, folder, logo)
+        seconds = min(SECONDS_PER_TRY, int(deadline - time.monotonic()))
+        if seconds <= 0:
+            break
+        image, said = ask_agy(subject, folder, logo, seconds)
         if image:
             try:
-                return make_icon(image, out, folder)
+                return save_icon(cut_out(pixels(image, folder)), out, folder)
             except UnusableImage as e:
                 problem = e
         elif "503" in said or "capacity" in said:
             problem = IconError("The image model is busy. Try again in a few minutes.")
             time.sleep(5 * (attempt + 1))
         else:
-            raise IconError("agy made no image. " + " ".join(said.split())[-200:])
+            raise IconError("agy made no image. " + end_of(said))
     raise problem
 
 
+def draw_with_codex_tool(subject, out, folder, logo):
+    reference = f"In the prompt, say that {KEEP_THE_MARK}\n" if logo else ""
+    image = draw_with_codex(
+        "Call the built-in image generation tool exactly once, then stop. No second image, no refinement.\n"
+        f"{reference}"
+        f"Prompt for it: One custom emoji of {subject}, {STYLE}. {SHAPE} Square. Transparent background, no shadow on the "
+        "background, no words, no border.", folder, logo, CODEX_SECONDS)
+    save_icon(without_background(pixels(image, folder)), out, folder)
+
+
+def draw_as_svg(programs, subject, out, folder, logo):
+    writers = [p for p in SVG_WRITERS if p in programs and (not logo or p in SEES_PICTURES)]
+    problem = IconError("No program here can draw this icon.")
+    deadline = time.monotonic() + SVG_SECONDS
+    for writer in writers:
+        seconds = int(deadline - time.monotonic())
+        if seconds <= 0:
+            break
+        try:
+            drawing = icon_svg.checked(ask(writer, icon_svg.INSTRUCTIONS, f"The object: {subject}", folder, logo, seconds))
+            path = os.path.join(folder, "drawing.svg")
+            with open(path, "w") as f:
+                f.write(drawing)
+            return save_icon(without_background(pixels(path, folder)), out, folder)
+        except IconError as e:
+            problem = e
+    raise problem
+
+
+def draw(programs, subject, out, folder, logo=None):
+    """Tries each way of drawing. When all fail, the first one's reason is the one to tell."""
+    ways = [("agy", draw_with_agy), ("codex", draw_with_codex_tool)]
+    first_problem = None
+    for program, way in ways:
+        if program not in programs:
+            continue
+        try:
+            return way(subject, out, folder, logo)
+        except IconError as e:
+            first_problem = first_problem or e
+    try:
+        draw_as_svg(programs, subject, out, folder, logo)
+    except IconError as e:
+        raise first_problem or e
+
+
 def read_png(path):
-    """Width, height and rows of RGB tuples from an 8-bit PNG without interlacing."""
+    """Rows of RGB or RGBA tuples from an 8-bit PNG without interlacing."""
     with open(path, "rb") as f:
         data = f.read()
     at, packed = 8, b""
@@ -167,9 +194,9 @@ def read_png(path):
             else:
                 guess = 0
             line[i] = (line[i] + guess) & 255
-        rows.append([tuple(line[i:i + 3]) for i in range(0, stride, channels)])
+        rows.append([tuple(line[i:i + channels]) for i in range(0, stride, channels)])
         above = line
-    return width, height, rows
+    return rows
 
 
 def write_png(path, rows):
@@ -202,7 +229,7 @@ def cut_out(rows):
     def pixel(rgb):
         extra = max(0, background_in(rgb))
         alpha = min(1, max(0, (1 - extra / full - 0.08) / 0.84))
-        r, g, b = rgb
+        r, g, b = rgb[:3]
         clean = (r, g - extra, b) if is_green else (r - extra, g, b - extra)
         return (*clean, round(alpha * 255))
     cut = [[pixel(p) for p in row] for row in rows]
@@ -210,6 +237,14 @@ def cut_out(rows):
     if sum(0 < a < 255 for a in alphas) > alphas.count(255):
         raise UnusableImage("The image's background is too close to the subject's own color. Try again.")
     return with_solid_edges(cut)
+
+
+def without_background(rows):
+    """For a picture that already has a clear background. Drops the faint specks that an image tool leaves on it."""
+    corners = [rows[y][x] for y in (2, -3) for x in (2, -3)]
+    if len(corners[0]) < 4 or any(c[3] > FAINT for c in corners):
+        raise UnusableImage("The image came back without a clear background. Try again.")
+    return [[p if p[3] > FAINT else (0, 0, 0, 0) for p in row] for row in rows]
 
 
 def with_solid_edges(rows):
@@ -248,10 +283,15 @@ def sips(*args):
         raise IconError("macOS could not convert the image. " + done.stderr.strip()[-200:])
 
 
-def make_icon(image, out, folder):
-    small, cut, sized = (os.path.join(folder, n) for n in ("small.png", "cut.png", "sized.png"))
+def pixels(image, folder):
+    small = os.path.join(folder, "small.png")
     sips("-s", "format", "png", "-z", str(WORKING_SIZE), str(WORKING_SIZE), image, "--out", small)
-    write_png(cut, square_around_subject(cut_out(read_png(small)[2])))
+    return read_png(small)
+
+
+def save_icon(rows, out, folder):
+    cut, sized = (os.path.join(folder, n) for n in ("cut.png", "sized.png"))
+    write_png(cut, square_around_subject(rows))
     sips("-z", str(SIZE), str(SIZE), cut, "--out", sized)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     beside = out + ".new"
@@ -260,12 +300,13 @@ def make_icon(image, out, folder):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Draw a project's icon with Nano Banana through agy.")
+    parser = argparse.ArgumentParser(description="Draw a project's icon from a description.")
     parser.add_argument("subject", help="what the icon shows")
     parser.add_argument("out", help="where to save the PNG")
+    parser.add_argument("--with", dest="programs", default=",".join(NAMES), help="the programs that may be used, such as agy,codex")
     parser.add_argument("--like", help="a picture whose shapes the icon follows, such as the project's logo")
     args = parser.parse_args()
-    # Turns a request to stop into an exit that also stops agy.
+    # Turns a request to stop into an exit that also stops the program it runs.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         if not shutil.which("sips"):
@@ -277,7 +318,7 @@ def main():
                 if not os.path.exists(args.like):
                     raise IconError(f"The logo {args.like} is gone. Pick it again.")
                 sips("-s", "format", "png", "-Z", "1024", args.like, "--out", logo)
-            draw(" ".join(args.subject.split()), args.out, folder, logo)
+            draw(args.programs.split(","), " ".join(args.subject.split()), args.out, folder, logo)
     except (IconError, OSError) as e:
         print(e, file=sys.stderr)
         return 1

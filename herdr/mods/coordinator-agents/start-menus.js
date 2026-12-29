@@ -5,13 +5,16 @@ import { InputState } from "gpui-base";
 import { div } from "gpui-kit";
 import { closeOverlay, machines, notify, openOverlay, props, run } from "herdr";
 import { icon } from "./icon.js";
-import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, rule } from "./menu-parts.js";
+import { iconDrawers, readersOf } from "./icon-programs.js";
+import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, NOTE_LINE_HEIGHT, NOTE_PADDING, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, note, rule } from "./menu-parts.js";
+import { setWantsIcon, wantsIcon } from "./new-project-icon.js";
 import { sidebarWidth } from "./sidebar.js";
 import { folderOn, knownProgramsOn, programsOn } from "./start-programs.js";
 
 const WIDTH = 220;
 const NEW_PROJECT_FOLDER = "~/Code";
 const MOST_PROGRAMS = 8;
+const ICON_NOTE_LINES = 3;
 // From the sidebar's edge to the menu, and from the middle of the plus up to the menu's top.
 const MENU_GAP = 4;
 const ABOVE_PLUS = 14;
@@ -38,9 +41,11 @@ export async function openProjectMenu(y) {
   const programs = knownProgramsOn(null).length ? knownProgramsOn(null) : await programsOn(null);
   const names = readyMachines();
   const hasOtherMachines = names.some(Boolean);
-  const height = FRAME_HEIGHT + 3 * HEADING_HEIGHT + 2 * FIELD_HEIGHT + Math.max(programsHeight(programs), hasOtherMachines ? MOST_PROGRAMS * ITEM_HEIGHT : 0)
+  const drawers = iconDrawers();
+  const iconHeight = drawers.length ? RULE_HEIGHT + ITEM_HEIGHT + ICON_NOTE_LINES * NOTE_LINE_HEIGHT + NOTE_PADDING : 0;
+  const height = FRAME_HEIGHT + 3 * HEADING_HEIGHT + 2 * FIELD_HEIGHT + iconHeight + Math.max(programsHeight(programs), hasOtherMachines ? MOST_PROGRAMS * ITEM_HEIGHT : 0)
     + (hasOtherMachines ? HEADING_HEIGHT + names.length * ITEM_HEIGHT : 0);
-  openBeside(y, height, { kind: "project", programs });
+  openBeside(y, height, { kind: "project", programs, drawers });
 }
 
 function focusWhenShown(input, cx) {
@@ -82,6 +87,7 @@ export class SessionMenu {
 export class ProjectMenu {
   constructor(menu, cx) {
     this.programs = menu.programs;
+    this.drawers = menu.drawers;
     this.machine = null;
     this.name = InputState.new({ placeholder: "Name" });
     this.folder = InputState.new({ value: NEW_PROJECT_FOLDER });
@@ -116,6 +122,18 @@ export class ProjectMenu {
     }
   }
 
+  iconItems(t) {
+    if (!this.drawers.length) return [];
+    // A logo on another machine is not sent.
+    const parts = this.machine ? "name and README" : "name, README and logo";
+    const isChosen = wantsIcon();
+    return [
+      rule(t),
+      item(t, { id: "draw-icon", icon: menuIcon(t, "square-pen"), label: "Draw an icon", isChosen, click: (_e, cx) => { setWantsIcon(!isChosen); cx.notify(); } }),
+      note(t, isChosen ? `Sends its ${parts} to ${readersOf(this.drawers)}.` : "Sends nothing. The project shows its letter."),
+    ];
+  }
+
   render(t) {
     const names = readyMachines();
     const machineItems = names.some(Boolean) ? [heading(t, "Machine"), ...names.map((machine) => item(t, {
@@ -128,6 +146,7 @@ export class ProjectMenu {
       heading(t, "Folder"),
       field(t, this.folder),
       ...machineItems,
+      ...this.iconItems(t),
       heading(t, "Start its lead session with"),
       ...programItems(t, this.programs, (p) => this.start(p)),
     ]);
