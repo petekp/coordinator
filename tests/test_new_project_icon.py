@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -26,7 +27,8 @@ class StandInsTest(unittest.TestCase):
         self.home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.home)
         for patch in (mock.patch.dict(os.environ, {"PATH": self.home, "HOME": self.home, "CODEX_HOME": self.home}),
-                      mock.patch.object(icon_programs, "INSTALL_FOLDERS", ()), mock.patch.object(make_icon.time, "sleep"),
+                      mock.patch.object(icon_programs, "INSTALL_FOLDERS", ()), mock.patch.object(icon_programs, "SIPS_SECONDS", 1),
+                      mock.patch.object(icon_programs, "STOP_SECONDS", 0.3), mock.patch.object(make_icon.time, "sleep"),
                       mock.patch.object(make_icon.signal, "signal")):
             patch.start()
             self.addCleanup(patch.stop)
@@ -54,6 +56,17 @@ class StandInsTest(unittest.TestCase):
         solid = [[(200, 90, 40, 255) if 10 <= x < 30 and 10 <= y < 30 else (0, 0, 0, 0) for x in range(40)] for y in range(40)]
         make_icon.write_png(self.path("drawn.png"), solid)
         self.install("sips", 'for last; do :; done; /bin/cp "$HOME/drawn.png" "$last"')
+
+    def assert_ended(self, name):
+        with open(self.path(name)) as f:
+            process = int(f.read())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(process, 0)
+            except ProcessLookupError:
+                return
+        self.fail(f"{name} still runs")
 
     def said_to(self, name):
         found = ""
@@ -95,6 +108,41 @@ class DescribeTest(StandInsTest):
         self.assertTrue(problem.strip())
         self.assertEqual(self.said_to("codex"), "")
 
+    def test_no_program_gets_a_path_that_it_would_open(self):
+        for name in ("agy", "claude", "codex"):
+            self.install(name, "exit 1")
+        self.describe("--name=@~/.name", '--readme=Thanks to @~/.ssh/config and @"a b"')
+        for name in ("agy", "claude", "codex"):
+            self.assertIn("~/.name", self.said_to(name))
+            self.assertNotIn("@", self.said_to(name))
+        self.assertIn('{"deny": ["Read"]}', self.said_to("claude"))
+
+    def test_a_logo_that_keeps_sips_busy_is_left_out(self):
+        self.install("sips", 'echo $$ > "$HOME/sips.pid"; trap "" TERM; while :; do :; done')
+        self.install_answering("claude", "a red kite")
+        _, out, _ = self.describe("--name=Tidewheel", "--logo=logo.svg")
+        self.assertEqual(json.loads(out), {"subject": "a red kite", "logo": None})
+        self.assert_ended("sips.pid")
+
+    def test_a_helper_ends_with_the_program_that_left_it(self):
+        self.install_answering("claude", "a red kite")
+        with open(self.path("claude"), "a") as f:
+            f.write('(trap "" TERM; while :; do /bin/sleep 1; done) &\necho $! > "$HOME/helper.pid"\n')
+        self.assertEqual(self.describe("--name=Tidewheel")[0], 0)
+        self.assert_ended("helper.pid")
+
+    def test_an_answer_of_another_form_counts_as_a_failure(self):
+        opened = f'{{"event": "init", "conversation_id": "{OPENED}"}}'
+        done = '{"event": "result", "result": {"status": "SUCCESS", "response": "a blue boat"}}'
+        for printed in (f'{opened}\n{{"event": "result", "result": "a blue boat"}}', done):
+            with self.subTest(printed):
+                with open(self.path("agy.answer"), "w") as f:
+                    f.write(printed)
+                self.install("agy", '/bin/cat "$HOME/agy.answer"')
+                self.install_answering("claude", "a red kite")
+                _, out, _ = self.describe("--name=Tidewheel")
+                self.assertEqual(json.loads(out)["subject"], "a red kite")
+
     def test_an_answer_too_long_to_be_a_description_goes_to_the_next_program(self):
         self.install_answering("agy", "words " * 500)
         self.install_answering("claude", '"a red\nkite."')
@@ -131,6 +179,30 @@ class DrawInTurnTest(StandInsTest):
         self.assertEqual(self.said_to("agy"), "login\n")
         self.assertFalse(os.path.exists(self.path("generated_images", "t1")))
 
+    def test_the_persons_own_pictures_stay_when_codex_names_no_folder_of_its_own(self):
+        self.install_sips()
+        self.install_answering("claude", SVG.format(SHAPE))
+        saved = self.path("generated_images")
+        os.makedirs(os.path.join(saved, "mine"))
+        for folder in (self.home, saved, os.path.join(saved, "mine")):
+            shutil.copy(self.path("drawn.png"), os.path.join(folder, "a.png"))
+        for thread in ({}, {"thread_id": ""}, {"thread_id": None}, {"thread_id": "."}, {"thread_id": ".."}, {"thread_id": "../generated_images"},
+                       {"thread_id": self.home}):
+            with self.subTest(thread):
+                self.install("codex", f"echo '{json.dumps({'type': 'thread.started', **thread})}'")
+                self.assertEqual(self.draw()[0], 0)
+                self.assertTrue(os.path.exists(os.path.join(saved, "mine", "a.png")))
+                self.assertTrue(os.path.exists(self.path("a.png")))
+
+    def test_a_description_with_a_path_is_drawn_without_it(self):
+        self.install_sips()
+        for name in ("agy", "claude", "codex"):
+            self.install(name, "exit 1")
+        self.run_script(make_icon, "--with=agy,codex,claude", "--", "a kite like @~/.ssh/config", self.icon)
+        for name in ("agy", "claude", "codex"):
+            self.assertIn("a kite like", self.said_to(name))
+            self.assertNotIn("@", self.said_to(name))
+
     def test_an_svg_is_drawn_when_agy_stays_busy_and_codex_fails(self):
         self.install_sips()
         self.install("agy", "echo HTTP 503")
@@ -158,7 +230,8 @@ class CheckedSvgTest(unittest.TestCase):
     def test_scripts_pictures_and_links_to_the_outside_are_refused(self):
         for inside in ("<script>1</script>", '<image href="a.png"/>', "<foreignObject/>", "<style>a{}</style>", '<g onload="a()"/>',
                        '<g xmlns:x="http://www.w3.org/1999/xlink" x:href="http://a/b"/>', '<g fill="url(http://a/b#c)"/>',
-                       '<g fill="url( \'//a/b\')"/>', '<g fill="u\\72l(http://a)"/>', '<g style="fill:URL(http://a)"/>', '<g xmlns="x"/>'):
+                       '<g fill="url( \'//a/b\')"/>', '<g fill="u\\72l(http://a)"/>', '<g style="fill:URL(http://a)"/>', '<g xmlns="x"/>',
+                       '<g xml:base="http://a/"/>', '<g style="fill:image-set(\'a.png\' 1x)"/>', '<g fill="src(\'http://a\')"/>'):
             with self.subTest(inside), self.assertRaises(icon_programs.IconError):
                 icon_svg.checked(SVG.format(SHAPE + inside))
 

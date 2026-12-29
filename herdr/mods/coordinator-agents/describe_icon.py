@@ -14,11 +14,10 @@ import json
 import os
 import re
 import signal
-import subprocess
 import sys
 import tempfile
 
-from icon_programs import READS_STRANGERS, IconError, ask
+from icon_programs import READS_STRANGERS, IconError, ask, sips
 
 SECONDS_PER_PROGRAM = 90
 MOST_CHARACTERS = 700
@@ -70,10 +69,11 @@ def cleaned(answer):
 def as_picture(logo, folder):
     """The logo as a PNG, or None for one that holds a word or cannot be read."""
     out = os.path.join(folder, "logo.png")
-    subprocess.run(["sips", "-s", "format", "png", "-Z", "1024", logo, "--out", out], capture_output=True)
-    if not os.path.exists(out):
+    try:
+        sips("-s", "format", "png", "-Z", "1024", logo, "--out", out)
+        said = sips("-g", "pixelWidth", "-g", "pixelHeight", out)
+    except (IconError, OSError):
         return None
-    said = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", out], capture_output=True, text=True).stdout
     sizes = [int(n) for n in re.findall(r"pixel(?:Width|Height): (\d+)", said)]
     is_mark = len(sizes) == 2 and min(sizes) > 0 and max(sizes) / min(sizes) <= WIDEST_LOGO
     return out if is_mark else None

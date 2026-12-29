@@ -3,6 +3,9 @@
 A README is a stranger's text. The programs in READS_STRANGERS answer with no tool that opens a file, runs a command or
 uses the network, and leave no session behind. Codex keeps a code tool and sub-agents that no setting removes, so it never
 gets a README.
+
+Having no tools is not enough. Claude Code itself opens each file that a text names as @path and sends what it holds. So
+no text keeps its @, and Claude Code is also denied every read.
 """
 
 import base64
@@ -10,6 +13,7 @@ import glob
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import subprocess
@@ -27,6 +31,8 @@ AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
 CONVERSATION_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 WRITER = "icon-writer"
 READS_STRANGERS = ("agy", "claude")
+STOP_SECONDS = 5
+SIPS_SECONDS = 10
 
 
 class IconError(Exception):
@@ -41,15 +47,47 @@ def find(program):
     return found
 
 
+def without_mentions(text):
+    return text.replace("@", " at ")
+
+
+def has_members(group):
+    try:
+        os.killpg(group, 0)
+    except OSError:
+        return False
+    return True
+
+
 def stop(process):
+    """Ends a program that leads its own process group, and the helpers that it left running there."""
     for sign in (signal.SIGTERM, signal.SIGKILL):
-        if process.poll() is not None:
-            return
+        deadline = time.monotonic() + STOP_SECONDS
+        process.poll()
         try:
             os.killpg(process.pid, sign)
-            process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except OSError:
+            return
+        while has_members(process.pid) and time.monotonic() < deadline:
+            process.poll()
+            time.sleep(0.05)
+
+
+def limit_processor_time():
+    resource.setrlimit(resource.RLIMIT_CPU, (SIPS_SECONDS, SIPS_SECONDS))
+
+
+def sips(*args):
+    """Returns what sips printed. A picture can keep it busy without end, so its processor time is limited too: that still
+    holds when this script is killed and cannot stop it."""
+    process = subprocess.Popen(["sips", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", start_new_session=True, preexec_fn=limit_processor_time)
+    try:
+        return process.communicate(timeout=SIPS_SECONDS)[0]
+    except subprocess.TimeoutExpired as e:
+        raise IconError("macOS took too long to convert the image.") from e
+    finally:
+        stop(process)
 
 
 def run(command, folder, seconds, typed="", is_done=lambda: False):
@@ -85,6 +123,12 @@ def events(printed):
     return found
 
 
+def part(event, key):
+    """The object under `key`, or an empty one when the program printed something else there."""
+    found = event.get(key)
+    return found if isinstance(found, dict) else {}
+
+
 def end_of(printed):
     return " ".join(printed.split())[-200:]
 
@@ -106,24 +150,25 @@ def find_agy():
 
 
 def forget_conversation(agy, printed, folder):
-    """Deletes the conversation that agy opened for this call, and those of its sub-agents.
+    """Deletes the conversation that agy opened for this call, and those of its sub-agents. Says whether it found one.
 
     agy's own command leaves the transcripts, which hold what was sent. It lists each conversation that it deletes.
     """
     opened = next((str(e.get("conversation_id")) for e in events(printed) if e.get("event") == "init"), "")
     if not re.fullmatch(CONVERSATION_ID, opened):
-        return
+        return False
     listed = run([agy, "conversations", "clean", "--yes", opened], folder, 20)
     for conversation in {opened, *re.findall(rf"^\W*({CONVERSATION_ID})\s", listed, re.M)}:
         shutil.rmtree(os.path.join(os.path.expanduser(AGY_CONVERSATIONS), conversation), ignore_errors=True)
+    return True
 
 
 def agy_result(printed):
     """How the call ended: its status, and its answer or its error."""
-    results = [e.get("result") or {} for e in events(printed) if e.get("event") == "result"]
-    if not results:
+    results = [part(e, "result") for e in events(printed) if e.get("event") == "result"]
+    if not any(results):
         return None, " ".join(line for line in printed.splitlines() if not line.startswith("{"))
-    return results[-1].get("status"), results[-1].get("response") or results[-1].get("error") or ""
+    return results[-1].get("status"), str(results[-1].get("response") or results[-1].get("error") or "")
 
 
 def ask_agy(instructions, material, folder, picture, seconds):
@@ -138,9 +183,9 @@ def ask_agy(instructions, material, folder, picture, seconds):
     printed = run([agy, "--agent", WRITER, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
                    "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings("read_file"),
                    "-p", material], folder, seconds)
-    forget_conversation(agy, printed, folder)
+    has_conversation = forget_conversation(agy, printed, folder)
     status, answer = agy_result(printed)
-    if status != "SUCCESS":
+    if status != "SUCCESS" or not has_conversation:
         raise IconError("agy gave no answer. " + end_of(answer))
     return answer
 
@@ -160,8 +205,8 @@ def ask_codex(instructions, material, folder, picture, seconds):
     command = codex_command(folder, picture, "--disable", "image_generation", "-c", f"model_instructions_file={json.dumps(rules)}",
                             "-c", "skills.include_instructions=false")
     printed = run(command, folder, seconds, material)
-    said = [e["item"].get("text", "") for e in events(printed)
-            if e.get("type") == "item.completed" and e["item"].get("type") == "agent_message"]
+    items = [part(e, "item") for e in events(printed) if e.get("type") == "item.completed"]
+    said = [str(item.get("text") or "") for item in items if item.get("type") == "agent_message"]
     if not said:
         raise IconError("Codex gave no answer. " + end_of(printed))
     return said[-1]
@@ -174,13 +219,14 @@ def ask_claude(instructions, material, folder, picture, seconds):
             data = base64.b64encode(f.read()).decode()
         content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
     command = [find("claude"), "-p", "--model", "sonnet", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+               "--settings", json.dumps({"permissions": {"deny": ["Read"]}}),
                "--no-session-persistence", "--disable-slash-commands", "--system-prompt", instructions,
                "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
     printed = run(command, folder, seconds, json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n")
     results = [e for e in events(printed) if e.get("type") == "result"]
     if not results or results[-1].get("is_error"):
         raise IconError("Claude Code gave no answer. " + end_of(printed))
-    return results[-1].get("result") or ""
+    return str(results[-1].get("result") or "")
 
 
 ASK = {"agy": ask_agy, "codex": ask_codex, "claude": ask_claude}
@@ -188,16 +234,17 @@ ASK = {"agy": ask_agy, "codex": ask_codex, "claude": ask_claude}
 
 def ask(program, instructions, material, folder, picture=None, seconds=90):
     """One text answer from a program that is shut in, as the top of this file says."""
-    return ASK[program](instructions, material, folder, picture, seconds)
+    return ASK[program](instructions, without_mentions(material), folder, picture, seconds)
 
 
 def draw_with_codex(prompt, folder, picture, seconds):
     """One picture with a clear background, from Codex's own image tool. Returns its path in `folder`."""
-    printed = run(codex_command(folder, picture), folder, seconds, prompt)
-    threads = [e["thread_id"] for e in events(printed) if e.get("type") == "thread.started"]
-    if not threads:
+    printed = run(codex_command(folder, picture), folder, seconds, without_mentions(prompt))
+    thread = next((str(e.get("thread_id") or "") for e in events(printed) if e.get("type") == "thread.started"), "")
+    # The folder of this name is deleted below. The person's other pictures lie beside it.
+    if not re.fullmatch(r"[\w-]+", thread):
         raise IconError("Codex did not start. " + end_of(printed))
-    saved = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "generated_images", threads[0])
+    saved = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "generated_images", thread)
     pictures = sorted(glob.glob(os.path.join(glob.escape(saved), "*.png")))
     if not pictures:
         raise IconError("Codex made no image. " + end_of(printed))

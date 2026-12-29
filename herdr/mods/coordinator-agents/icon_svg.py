@@ -11,6 +11,7 @@ SIZE = 512
 MOST_CHARACTERS = 60000
 SHAPES = ("path", "circle", "ellipse", "rect", "polygon", "polyline", "line")
 ELEMENTS = ("svg", "g", "defs", "title", "desc", *SHAPES, "linearGradient", "radialGradient", "stop", "clipPath", "mask")
+FUNCTIONS = ("url", "rgb", "rgba", "hsl", "hsla", "matrix", "translate", "scale", "rotate", "skewx", "skewy")
 
 INSTRUCTIONS = f"""You draw icons as SVG code. Reply with one SVG file and nothing else.
 
@@ -31,10 +32,12 @@ def refuse(why):
 
 
 def check_value(name, value):
-    if name.startswith("on") or name == "href" and not value.startswith("#"):
+    if name.startswith("on") or name == "base" or name == "href" and not value.startswith("#"):
         refuse("holds a script or a link")
     # A backslash can spell `url` in a way that this check would miss.
     if "\\" in value or "@" in value:
+        refuse("holds a style it should not")
+    if any(function.lower() not in FUNCTIONS for function in re.findall(r"([\w-]*)\s*\(", value)):
         refuse("holds a style it should not")
     if len(re.findall(r"url\s*\(", value, re.I)) != len(re.findall(r"url\(\s*[\"']?#", value, re.I)):
         refuse("points outside itself")

@@ -1,7 +1,7 @@
 // Reads what a new project's folder says about it, and has describe_icon.py turn that into a description of its icon.
 
 import { appHome, exec } from "herdr";
-import { homeOn } from "./start-programs.js";
+import { homeOn, withoutEndSlash } from "./start-programs.js";
 
 const READ_MS = 20000;
 // Longer than describe_icon.py gives all its programs together.
@@ -14,7 +14,6 @@ const MANIFESTS = new Set(["package.json", "pyproject.toml", "Cargo.toml", "go.m
 // How many folders down a path is: 1 for a file right in the project's folder.
 const depthIn = (folder, path) => path.slice(folder.length + 1).split("/").length;
 const nameOf = (path) => path.split("/").pop();
-const withoutEndSlash = (path) => path.replace(/(?<=.)\/+$/, "");
 
 // `find` follows no link inside the folder, so a linked README cannot bring in a file from elsewhere.
 async function find(machine, folder, ...tests) {

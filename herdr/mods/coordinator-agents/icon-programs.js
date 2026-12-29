@@ -1,6 +1,6 @@
 // The programs on this computer that can draw an icon, and the companies whose models they send text to.
 
-import { knownProgramsOn } from "./start-programs.js";
+import { knownProgramsOn, programsOn } from "./start-programs.js";
 
 // In the order they are tried. `script`: the program's name in make_icon.py.
 const DRAWERS = [
@@ -13,6 +13,12 @@ const DRAWERS = [
 export function iconDrawers() {
   const installed = new Set(knownProgramsOn(null).map((p) => p.key));
   return DRAWERS.filter((d) => installed.has(d.key));
+}
+
+// Looks again, since a look can fail.
+export async function findIconDrawers() {
+  await programsOn(null);
+  return iconDrawers();
 }
 
 export const scriptNames = (drawers) => drawers.map((d) => d.script);

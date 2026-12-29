@@ -24,6 +24,8 @@ export async function homeOn(machine) {
   return stdout.trim();
 }
 
+export const withoutEndSlash = (path) => path.replace(/(?<=.)\/+$/, "");
+
 // "~" and "~/Code" name folders in the machine's own home.
 export async function folderOn(machine, typed) {
   const folder = typed.trim();

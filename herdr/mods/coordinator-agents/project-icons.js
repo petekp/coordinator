@@ -6,6 +6,7 @@
 
 import { appHome, checking, exec, notify, openOverlay, pickFiles, readTextFile, setShared, shared, watchFolder, writeTextFile } from "herdr";
 import { describeProject } from "./describe-project.js";
+import { findIconDrawers, scriptNames } from "./icon-programs.js";
 
 const FOLDER = "project-icons";
 // By Space: `{ picture, subject, logo }`, the file's name in the folder and what it was drawn from.
@@ -141,7 +142,8 @@ export class IconJobs {
     parse(await readTextFile(file()));
     const isDrawn = (await picturesInFolder()).has(picture);
     if (!isDrawn) {
-      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, `--with=${programs.join(",")}`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
+      const usable = programs.length ? programs : scriptNames(await findIconDrawers());
+      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, `--with=${usable.join(",")}`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
       const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
       if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
     }

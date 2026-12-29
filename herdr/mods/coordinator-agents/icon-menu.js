@@ -2,7 +2,7 @@
 
 import { InputState } from "gpui-base";
 import { openOverlay } from "herdr";
-import { iconDrawers, readersOf, scriptNames } from "./icon-programs.js";
+import { findIconDrawers, iconDrawers, readersOf, scriptNames } from "./icon-programs.js";
 import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, NOTE_LINE_HEIGHT, NOTE_PADDING, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, note, rule } from "./menu-parts.js";
 import { askForLogo, askToDraw, askToRemove, iconOf } from "./project-icons.js";
 
@@ -28,6 +28,12 @@ export class IconMenu {
     this.subject = InputState.new({ value: menu.subject, placeholder: "What it shows, such as a red kite" });
     this.subject.focus();
     cx.timer.after(600, () => this.subject.focus());
+    cx.spawn(async (cx) => {
+      const found = await findIconDrawers();
+      if (!found.length) return;
+      this.menu = { ...this.menu, drawers: found };
+      cx.notify();
+    });
   }
 
   draw() {

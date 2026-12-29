@@ -2,15 +2,38 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-const NAMES = ["appHome", "checking", "exec", "home", "knownAgents", "notify", "openOverlay", "pickFiles", "readTextFile", "setShared", "shared", "spaces", "watchFolder", "writeTextFile"];
-const stub = `data:text/javascript,${encodeURIComponent(NAMES.map((n) => `export const ${n} = (...args) => globalThis.app.${n}(...args);`).join("\n"))}`;
-registerHooks({ resolve: (name, context, next) => (name === "herdr" ? { url: stub, shortCircuit: true } : next(name, context)) });
+const NAMES = ["appHome", "checking", "closeOverlay", "exec", "home", "knownAgents", "notify", "openOverlay", "pickFiles", "props", "readTextFile", "setShared", "shared", "spaces", "watchFolder", "writeTextFile"];
+const moduleOf = (lines) => `data:text/javascript,${encodeURIComponent(lines.join("\n"))}`;
+const STUBS = {
+  herdr: moduleOf(NAMES.map((n) => `export const ${n} = (...args) => globalThis.app.${n}(...args);`)),
+  "gpui-kit": moduleOf(["div", "svg"].map((n) => `export const ${n} = globalThis.element;`)),
+  "gpui-base": moduleOf([
+    ...["h_flex", "v_flex"].map((n) => `export const ${n} = globalThis.element;`),
+    "export const Input = { new: globalThis.element };",
+    "export const InputState = { new: ({ value }) => ({ value: () => value, focus() {} }) };",
+  ]),
+};
+registerHooks({ resolve: (name, context, next) => (STUBS[name] ? { url: STUBS[name], shortCircuit: true } : next(name, context)) });
+
+globalThis.element = () => {
+  const words = [];
+  const add = (kid) => words.push(...(typeof kid === "string" ? [kid] : kid.words));
+  const node = new Proxy({ words }, {
+    get: (target, name) => target[name] ?? ((...args) => {
+      if (name === "child") add(args[0]);
+      if (name === "children") args[0].forEach(add);
+      return node;
+    }),
+  });
+  return node;
+};
 const { IconJobs, askToDraw, askToRemove, iconOf, isDrawing } = await import("../herdr/mods/coordinator-agents/project-icons.js");
 const { drawNewProjects, expectProject, setWantsIcon, wantsIcon } = await import("../herdr/mods/coordinator-agents/new-project-icon.js");
+const { IconMenu, openIconMenu } = await import("../herdr/mods/coordinator-agents/icon-menu.js");
 const { newProjectNote } = await import("../herdr/mods/coordinator-agents/icon-programs.js");
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
-const space = (id, name, folder = "/me/Code", machine = null) => ({ id, name, named: true, folder, machine });
+const space = (id, name, folder = "/me/Code", machine = null) => ({ id, name, named: true, folder, machine, active: true });
 const kite = { shownName: "Kite", name: "Kite", folder: "/me/Code", machine: null, programs: ["agy", "claude"] };
 
 function start({ files = {}, state = {}, open = [] } = {}) {
@@ -88,11 +111,48 @@ test("a Space that nobody made from the menu gets no icon", async () => {
 
 test("two projects of one name each get the icon of their own folder", async () => {
   const app = start({ files: { "/me/a/README.md": "About a", "/me/b/README.md": "About b" } });
-  expectProject({ ...kite, folder: "/me/a" });
-  expectProject({ ...kite, folder: "/me/b" });
-  app.open = [space("s1", "Kite", "/me/a"), space("s2", "Kite", "/me/b")];
+  expectProject({ ...kite, folder: "/me/a/" });
+  expectProject({ ...kite, folder: "/me/b//" });
+  app.open = [space("s1", "Kite", "/me/a")];
+  await app.render();
+  app.open = [{ ...app.open[0], active: false }, space("s2", "Kite", "/me/b/")];
   await app.render();
   assert.deepEqual(app.scripts.map((s) => s.args.find((a) => a.startsWith("--readme="))), ["--readme=About a", "--readme=About b"]);
+});
+
+test("a Space made on another screen, or in another folder, takes no icon", async () => {
+  const app = start();
+  expectProject(kite);
+  const elsewhere = { ...space("elsewhere", "Kite"), active: false };
+  app.open = [elsewhere];
+  await app.render();
+  app.open = [elsewhere, space("beside", "Kite", "/me/other")];
+  await app.render();
+  assert.equal(app.scripts.length, 0);
+  app.open = [elsewhere, space("own", "Kite")];
+  await app.render();
+  assert.deepEqual([isDrawing("own"), isDrawing("elsewhere"), isDrawing("beside")], [true, false, false]);
+});
+
+test("the icon menu looks again for programs that the list did not find", async () => {
+  const app = start({ open: [space("s1", "Kite")] });
+  app.knownAgents = async () => { throw new Error("The check failed."); };
+  app.openOverlay = ({ props }) => { app.opened = props.menu; };
+  openIconMenu({ space: "s1", name: "Kite" });
+  app.knownAgents = async () => [{ key: "codex", name: "Codex", installed: true }];
+  const menu = new IconMenu(app.opened, { timer: { after() {} }, spawn: (work) => work({ notify() {} }) });
+  const said = () => menu.render({}).words.join(" ");
+  assert.doesNotMatch(said(), /OpenAI/);
+  await settled();
+  assert.match(said(), /OpenAI/);
+});
+
+test("a drawing asked for while no program was known looks for them again", async () => {
+  const app = start({ open: [space("s1", "Kite")] });
+  app.knownAgents = async () => [{ key: "codex", name: "Codex", installed: true }];
+  askToDraw("s1", { subject: "a red kite", logo: null, programs: [] });
+  await app.render();
+  assert.ok(app.scripts[0].args.includes("--with=codex"));
 });
 
 test("a project whose Space never appears is forgotten", async (t) => {

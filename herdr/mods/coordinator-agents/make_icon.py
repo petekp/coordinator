@@ -16,7 +16,6 @@ import os
 import shutil
 import signal
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -24,7 +23,8 @@ import uuid
 import zlib
 
 import icon_svg
-from icon_programs import AGY_CONVERSATIONS, NAMES, IconError, agy_result, agy_settings, ask, draw_with_codex, end_of, find_agy, forget_conversation, run
+from icon_programs import (AGY_CONVERSATIONS, NAMES, IconError, agy_result, agy_settings, ask, draw_with_codex, end_of, find_agy,
+                           forget_conversation, run, sips, without_mentions)
 
 SIZE = 160
 WORKING_SIZE = 512
@@ -278,23 +278,23 @@ def square_around_subject(rows):
     return [[rows[y][x] if 0 <= y < height and 0 <= x < width else clear for x in range(left, left + side)] for y in range(top, top + side)]
 
 
-def sips(*args):
-    """Runs sips with `--out <file>` as its last two arguments. It exits 0 even when it wrote nothing."""
-    done = subprocess.run(["sips", *args], capture_output=True, text=True)
-    if done.returncode or not os.path.exists(args[-1]):
-        raise IconError("macOS could not convert the image. " + done.stderr.strip()[-200:])
+def convert(*args, out):
+    """Has sips write `out`. It exits 0 even when it wrote nothing."""
+    said = sips(*args, "--out", out)
+    if not os.path.exists(out):
+        raise IconError("macOS could not convert the image. " + end_of(said))
 
 
 def pixels(image, folder):
     small = os.path.join(folder, "small.png")
-    sips("-s", "format", "png", "-z", str(WORKING_SIZE), str(WORKING_SIZE), image, "--out", small)
+    convert("-s", "format", "png", "-z", str(WORKING_SIZE), str(WORKING_SIZE), image, out=small)
     return read_png(small)
 
 
 def save_icon(rows, out, folder):
     cut, sized = (os.path.join(folder, n) for n in ("cut.png", "sized.png"))
     write_png(cut, square_around_subject(rows))
-    sips("-z", str(SIZE), str(SIZE), cut, "--out", sized)
+    convert("-z", str(SIZE), str(SIZE), cut, out=sized)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     beside = out + ".new"
     shutil.copyfile(sized, beside)
@@ -319,8 +319,8 @@ def main():
                 logo = os.path.join(folder, "reference.png")
                 if not os.path.exists(args.like):
                     raise IconError(f"The logo {args.like} is gone. Pick it again.")
-                sips("-s", "format", "png", "-Z", "1024", args.like, "--out", logo)
-            draw(args.programs.split(","), " ".join(args.subject.split()), args.out, folder, logo)
+                convert("-s", "format", "png", "-Z", "1024", args.like, out=logo)
+            draw(args.programs.split(","), " ".join(without_mentions(args.subject).split()), args.out, folder, logo)
     except (IconError, OSError) as e:
         print(e, file=sys.stderr)
         return 1
