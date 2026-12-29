@@ -23,8 +23,8 @@ import uuid
 import zlib
 
 import icon_svg
-from icon_programs import (AGY_CONVERSATIONS, NAMES, IconError, agy_result, agy_settings, ask, draw_with_codex, end_of, find_agy,
-                           forget_conversation, run, sips, without_mentions)
+from icon_programs import (AGY_CONVERSATIONS, NAMES, IconError, agy_agent, agy_result, agy_settings, allow_pictures, ask,
+                           draw_with_codex, end_of, find_agy, forget_conversation, run, sips, without_mentions)
 
 SIZE = 160
 WORKING_SIZE = 512
@@ -52,8 +52,7 @@ class UnusableImage(IconError):
 def request(subject, name, logo):
     reference = f'Pass ImagePaths ["{logo}"]. In the prompt, say that {KEEP_THE_MARK} ' if logo else ""
     return (
-        f'Have your image-generator subagent call generate_image exactly once, with ImageName "{name}" and '
-        'AspectRatio "1:1". No refinement, no second image. Run no shell commands. '
+        f'Call generate_image exactly once, with ImageName "{name}" and AspectRatio "1:1". No refinement, no second image. '
         f"{reference}"
         f"Prompt for it: One custom emoji of {subject}, {STYLE}. {SHAPE} Flat solid BACKGROUND, none of that color in the "
         "subject, no shadow on the background, no words, no border. "
@@ -77,7 +76,9 @@ def ask_agy(subject, folder, logo, seconds=SECONDS_PER_TRY):
     """One request. Returns the path of the image in `folder`, or None with what agy said."""
     name = "icon_" + uuid.uuid4().hex[:12]
     agy = find_agy()
-    command = [agy, "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
+    allow_pictures(folder, [logo] if logo else [])
+    agent = agy_agent(folder, "icon-artist", "You draw one icon with generate_image.", ["generate_image"])
+    command = [agy, *agent, "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
                "--output-format", "stream-json", "-p", request(subject, name, logo)]
 
     def finished_image():

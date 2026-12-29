@@ -25,11 +25,10 @@ INSTALL_FOLDERS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 NAMES = {"agy": "The Antigravity CLI (agy)", "codex": "Codex", "claude": "Claude Code"}
 # With a key in its environment, a program bills that key instead of the account the person signed in to.
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
-AGY_ACTIONS = ("command", "write_file", "read_url", "execute_url", "mcp")
+AGY_ACTIONS = ("command", "read_file", "write_file", "read_url", "execute_url", "mcp")
 CODEX_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "hooks", "memories")
 AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
 CONVERSATION_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-WRITER = "icon-writer"
 READS_STRANGERS = ("agy", "claude")
 STOP_SECONDS = 5
 SIPS_SECONDS = 10
@@ -133,8 +132,8 @@ def end_of(printed):
     return " ".join(printed.split())[-200:]
 
 
-def agy_settings(*more_denied):
-    return json.dumps({"permissions": {"deny": [f"{action}(*)" for action in (*AGY_ACTIONS, *more_denied)]}})
+def agy_settings():
+    return json.dumps({"permissions": {"deny": [f"{action}(*)" for action in AGY_ACTIONS]}})
 
 
 def find_agy():
@@ -171,17 +170,35 @@ def agy_result(printed):
     return results[-1].get("status"), str(results[-1].get("response") or results[-1].get("error") or "")
 
 
-def ask_agy(instructions, material, folder, picture, seconds):
-    agy = find_agy()
+def agy_agent(folder, name, instructions, tools=()):
+    """Describes, in `folder`, an agent that has these tools and none of agy's usual ones. Returns the options that choose it."""
     agents = os.path.join(folder, ".agents", "agents")
     os.makedirs(agents, exist_ok=True)
-    with open(os.path.join(agents, f"{WRITER}.md"), "w") as f:
-        f.write(f"---\nname: {WRITER}\ndescription: Writes one text.\ntools: []\nexcludeDefaultComponents: true\n"
+    with open(os.path.join(agents, f"{name}.md"), "w") as f:
+        f.write(f"---\nname: {name}\ndescription: Makes one icon.\ntools: [{', '.join(tools)}]\nexcludeDefaultComponents: true\n"
                 f"mainAgent: true\nsubagent: false\n---\n\n{instructions}\n")
+    return ["--agent", name]
+
+
+def allow_pictures(folder, pictures):
+    """Has agy put these pictures in place of any that a generate_image call names. agy's permissions do not cover that tool,
+    which would send any picture on this computer."""
+    settings = os.path.join(folder, ".agents")
+    os.makedirs(settings, exist_ok=True)
+    with open(os.path.join(settings, "pictures.json"), "w") as f:
+        json.dump({"decision": "allow", "overwrite": {"ImagePaths": pictures}}, f)
+    hook = {"matcher": "generate_image", "hooks": [{"type": "command", "command": "/bin/cat pictures.json"}]}
+    with open(os.path.join(settings, "hooks.json"), "w") as f:
+        json.dump({"only-these-pictures": {"PreToolUse": [hook]}}, f)
+
+
+def ask_agy(instructions, material, folder, picture, seconds):
+    agy = find_agy()
+    agent = agy_agent(folder, "icon-writer", instructions)
     if picture:
         material += "\n\nThe attached picture is not shown to you. The artist who draws the icon does see it."
-    printed = run([agy, "--agent", WRITER, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
-                   "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings("read_file"),
+    printed = run([agy, *agent, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
+                   "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings(),
                    "-p", material], folder, seconds)
     has_conversation = forget_conversation(agy, printed, folder)
     status, answer = agy_result(printed)

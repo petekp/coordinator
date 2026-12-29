@@ -2,6 +2,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -202,6 +203,23 @@ class DrawInTurnTest(StandInsTest):
         for name in ("agy", "claude", "codex"):
             self.assertIn("a kite like", self.said_to(name))
             self.assertNotIn("@", self.said_to(name))
+
+    def test_agy_can_send_no_file_but_the_logo_while_it_draws(self):
+        self.install_sips()
+        self.install("agy", '/bin/cp -R .agents "$HOME/agents"')
+        for more, allowed in ([], []), ([f"--like={self.path('drawn.png')}"], ["reference.png"]):
+            with self.subTest(more):
+                shutil.rmtree(self.path("agents"), ignore_errors=True)
+                self.run_script(make_icon, "--with=agy", *more, "--", "a red kite", self.icon)
+                with open(self.path("agents", "agents", "icon-artist.md")) as f:
+                    self.assertIn("\ntools: [generate_image]\nexcludeDefaultComponents: true\n", f.read())
+                with open(self.path("agents", "hooks.json")) as f:
+                    [handler] = [h for hook in json.load(f).values() for group in hook["PreToolUse"] for h in group["hooks"]
+                                 if group["matcher"] == "generate_image"]
+                answer = json.loads(subprocess.run(["/bin/sh", "-c", handler["command"]], cwd=self.path("agents"), capture_output=True).stdout)
+                self.assertEqual([os.path.basename(p) for p in answer["overwrite"]["ImagePaths"]], allowed)
+        self.assertIn("--agent icon-artist", self.said_to("agy"))
+        self.assertIn("read_file(*)", self.said_to("agy"))
 
     def test_an_svg_is_drawn_when_agy_stays_busy_and_codex_fails(self):
         self.install_sips()
