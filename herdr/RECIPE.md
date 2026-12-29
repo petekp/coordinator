@@ -26,10 +26,10 @@ The window is Herdr's `main` layout with three of its sidebar mods and its pane 
 
 ### Top row
 
-- The row has no Herdr logo or name. Two 26px buttons sit at its right end, each with a 15px icon in `muted`.
-- The first button is search. The second is the sidebar toggle.
+- The row has no Herdr logo or name. Its 26px buttons hold 15px `muted` icons: back and forward at the left, search and the sidebar toggle at the right.
+- Back and forward fade to 40% with nowhere to go, and hide on a sidebar under 236px.
 - On macOS in a window, the row starts 76px from the left to leave room for the window buttons.
-- When a newer version of the layout exists, an 8px dot in `accent` sits left of search, centered in a 26px button like the other two. On the rail it waits until the sidebar is widened. Clicking it opens a 340×206px popup. The popup says which version is out and which one is installed, and shows the line "Update the Coordinator layout from herdr.dev/layouts/petekp/coordinator--herdr" with a Copy button. Copy puts that line on the clipboard and closes the popup.
+- When a newer version of the layout exists, an 8px dot in `accent` sits left of search, centered in a 26px button. On the rail it waits until the sidebar is widened. Clicking it opens a 340×206px popup. The popup says which version is out and which one is installed, and shows the line "Update the Coordinator layout from herdr.dev/layouts/petekp/coordinator--herdr" with a Copy button. Copy puts that line on the clipboard and closes the popup.
 
 ### Spaces
 
@@ -278,7 +278,7 @@ This layout adds the rest.
 - The agents mod runs the commands `pane.focus`, `terminal.peek`, `terminal.pin`, `tab.rename`, `layout.hide`, `layout.show` and `layout.resize`.
 - The spaces mod calls `spaces`, `machines`, `panes`, `run`, `openOverlay`, `exec`, `hc`, `theme`, `shared`, `setShared`, `watchFolder`, `window` and `layout`.
 - The spaces mod runs `space.select`, `space.move`, `space.new`, `layout.resize` and `app.settings`. It opens the shipped `menu` mod for a space.
-- The top row calls `theme`, `run`, `window`, `shared`, `setShared`, `layout`, `checking`, `props`, `openOverlay` and `closeOverlay`. It runs `mod.open {name: "picker"}` and `layout.resize`. It opens its own popup with `openOverlay({ mod: "coordinator-topbar", ... })`.
+- The top row calls `theme`, `run`, `window`, `shared`, `setShared`, `layout`, `checking`, `props`, `focused`, `panes`, `nextCommand`, `openOverlay` and `closeOverlay`. It runs `mod.open {name: "picker"}`, `layout.resize`, `pane.focus` and `tab.select`.
 - The pane header calls `panes`, `props`, `run`, `theme`, `home`, `layout`, `spaces`, `machines`, `exec`, `readTextFile`, `appHome`, `shared`, `setShared` and `checking`. It runs `pane.focus`, `pane.split`, `pane.zoom` and `pane.close`.
 
 ### Programs and files
@@ -313,7 +313,7 @@ This layout adds the rest.
 
 ### Art
 
-- The icons are `mods/workspace-chrome/<name>.svg`. The names are `search`, `sidebar`, `pin`, `pin-off`, `clock`, `layers`, `check`, `chevron-down`, `chevron-right`, `branch`, `server`, `monitor`, `plus` and `spinner`. The pane header's buttons use `mods/pane/<name>.svg`: `split-right`, `split-down`, `zoom`, `unzoom` and `close`.
+- The icons are `mods/workspace-chrome/<name>.svg`. The names are `search`, `sidebar`, `pin`, `pin-off`, `clock`, `layers`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `branch`, `server`, `monitor`, `plus` and `spinner`. The pane header's buttons use `mods/pane/<name>.svg`: `split-right`, `split-down`, `zoom`, `unzoom` and `close`.
 - The layout's only art is `layouts/coordinator.png`, a 480×294px picture of the window for Herdr's settings. Copy it with the layout file.
 - Everything else uses theme tokens, apart from the inbox colors.
 
@@ -355,7 +355,7 @@ This layout adds the rest.
 - With a second machine added, each terminal pane's header shows a tag for its Mac. With a table entry for a Mac's host name, its tag shows that entry's name and color.
 - With `LATEST_URL` serving a file holding `const LAYOUT_VERSION = 6;`, and `LATEST_KEY` set to an unused key like `coordinator.latest.test`, that key gets version 6, the dot shows, and Copy puts the update line on the clipboard. Serve with `python3 -m http.server`, and restore both constants afterward.
 - `layout.switch {name: "coordinator"}` shows the layout, and `herdr-app status` lists no errors.
-- While the installed copy is current, the top row shows only the search and sidebar toggle buttons.
+- While the installed copy is current, the top row shows no dot.
 - Right-clicking an agent and choosing Pin to the top moves it under Pinned. `hc get <terminal>` shows `herdr.pinned` in its labels.
 - Showing that agent's tab hides the tab bar. Showing another tab brings it back.
 - With two pinned agents, dragging one past the other swaps them, and the order holds after a restart.
