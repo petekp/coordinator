@@ -102,6 +102,7 @@ The second file, `search-later.md`:
 ## Later
 
 - **Synonyms from the support log.** Wakes on the user's yes (03-11: "maybe later").
+  wakes: user
 - **Re-measure ranking.** Wakes when #198 merges. due: 2026-04-01
 
 ## Done
@@ -136,7 +137,7 @@ its text, in lower case, with nothing else on the line:
 The watcher prints one `wake` line when a `closed` or `release` trigger happens.
 Move the item to Open or take the trigger out. An item parked on a trigger that
 has already printed for another item still in the notes gets no line of its own.
-A release of a repo with over 100 releases or tags may print an hour late.
+A release of a repo with over 100 releases or tags may print an hour or more late.
 `wake unchecked` means GitHub lookups of the trigger keep failing, so it may
 have happened: correct the line or gh's access. `<scripts>/parked.py <domain>`
 lists every item's triggers. When the user keeps an item, write

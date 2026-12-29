@@ -312,6 +312,9 @@ def main():
                 first_urgent_at = now
             wake_at = wake_time(first_event_at, first_urgent_at, last_wake_at)
             events_due = wake_at is not None and now >= wake_at
+            if events_due:
+                parked.read_again()
+                events_due = bool(events or parked.has_lines())
             reminder_due = wake_at is None and quiet.due(last_agents, last_wake_at + NON_URGENT_GAP_SECONDS)
             if events_due or reminder_due:
                 event_stream.close()

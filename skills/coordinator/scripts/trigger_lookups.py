@@ -24,6 +24,8 @@ CHECK_SECONDS = 300
 CACHE_SECONDS = 270
 LONG_LIST_CACHE_SECONDS = 3600
 PART_READ_KEPT_SECONDS = 7200
+PART_READ_LEFT_OFF_SECONDS = 1800
+NEVER_READ_TO_THE_END = "the list is too slow to read to the end in 2 hours"
 CLOCK_SKEW_SECONDS = 60
 PAGE_SIZE = 100
 MOST_PAGES = 100
@@ -82,10 +84,14 @@ def every_page(path: str, name: str, deadline: float | None, keep):
     part = cache_path(f"{name}.part")
     saved = saved_json(part)
     started = written_at(saved, "started_at", time.time())
+    last_added = written_at(saved, "saved_at", time.time())
     page, entries = saved.get("page"), saved.get("entries")
-    resumable = (started is not None and time.time() - started < PART_READ_KEPT_SECONDS
-                 and isinstance(page, int) and page > 1 and isinstance(entries, list))
-    if not resumable:
+    readable = started is not None and isinstance(page, int) and page > 1 and isinstance(entries, list)
+    expired = readable and time.time() - started >= PART_READ_KEPT_SECONDS
+    if expired and last_added is not None and time.time() - last_added < PART_READ_LEFT_OFF_SECONDS:
+        part.unlink(missing_ok=True)
+        return None, 0, NEVER_READ_TO_THE_END
+    if not readable or expired:
         started, page, entries = time.time(), 1, []
     progressed = False
     while page <= MOST_PAGES:
@@ -105,7 +111,8 @@ def every_page(path: str, name: str, deadline: float | None, keep):
         page += 1
         try:
             part.parent.mkdir(parents=True, exist_ok=True)
-            save_json_atomic(part, {"started_at": started, "page": page, "entries": entries})
+            save_json_atomic(part, {"started_at": started, "saved_at": time.time(), "page": page,
+                                    "entries": entries})
             progressed = True
         except OSError:
             pass

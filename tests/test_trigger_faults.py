@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import unittest
 
 from tests.helpers import COORD_SCRIPTS, add_script_paths
@@ -62,6 +63,30 @@ class TestLookupFaults(FaultCase):
             "watch.check(clock)\nprint(json.dumps(watch.lines()))\nwatch.printed()")
         self.assertEqual(lines, [])
 
+    def test_after_a_network_loss_the_next_check_starts_with_the_following_trigger(self):
+        self.notes(item("One", closes(1)), item("Two", closes(2)))
+        asked = self.harness(
+            "asked = []\n"
+            "def lost(trigger, deadline):\n    asked.append(trigger.number)\n"
+            "    return None, 'error connecting to api.github.com'\n"
+            "trigger_lookups.look_up = lost\n"
+            "watch.check(clock)\nwatch.check(clock)\nprint(json.dumps(asked))")
+        self.assertEqual(asked, [1, 2])
+
+    def test_a_release_list_never_read_to_the_end_is_said_and_one_left_off_starts_over(self):
+        self.notes(item("Trim", "wakes: release example/app 2.0"))
+        self.answers({RELEASES: [{"tag_name": "v1.0"}]})
+        part = self.sb.state_dir / "trigger-cache" / "release__example__app.part.json"
+        part.parent.mkdir(exist_ok=True)
+        for quiet_for, lines in ((3600, 0), (60, 1)):
+            (part.parent / "release__example__app.json").unlink(missing_ok=True)
+            now = time.time()
+            part.write_text(json.dumps({"started_at": now - 7300, "saved_at": now - quiet_for,
+                                        "page": 9, "entries": []}))
+            found = self.round()
+            self.assertEqual(len(found), lines, found)
+        self.assertRegex(found[0], r"^wake unchecked · release example/app 2.0 · .*too slow to read to the end")
+
     def test_a_hanging_lookup_ends_the_check_and_the_next_one_starts_after_it(self):
         self.notes(item("Slow", closes(1)), item("Fast", closes(2)))
         self.answers({issue(1): {"sleep": 30}, issue(2): CLOSED})
@@ -121,8 +146,19 @@ class TestLinesAboutItems(FaultCase):
         later = self.sb.backlog_dir / "demo-later.md"
         both = later.read_text().replace("## Done", item("Second", closes(198)) + "## Done")
         lines = self.harness(f"watch.check(clock)\nopen({str(later)!r}, 'w').write({both!r})\n"
-                             "print(json.dumps(watch.lines()))")
+                             "watch.read_again()\nprint(json.dumps(watch.lines()))")
         self.assertIn('parked: "First.", "Second."', lines[0])
+
+    def test_a_trigger_that_no_later_item_holds_any_more_prints_nothing(self):
+        self.notes(item("First", closes(198)))
+        self.answers({ISSUE: CLOSED})
+        moved = f"# demo\n\n## Open\n{item('First', closes(198))}"
+        notes = self.sb.backlog_dir / "demo-notes.md"
+        later = self.sb.backlog_dir / "demo-later.md"
+        lines = self.harness(f"watch.check(clock)\nopen({str(notes)!r}, 'w').write({moved!r})\n"
+                             f"open({str(later)!r}, 'w').write('## Later\\n')\n"
+                             "watch.read_again()\nprint(json.dumps(watch.lines()))")
+        self.assertEqual(lines, [])
 
     def test_an_open_fence_and_a_long_unreadable_line_are_reported_with_their_lines(self):
         self.notes(item("Typo", "wakes: " + "x" * 200), item("Fence", "```"), item("Hidden", closes(1)))
@@ -133,6 +169,28 @@ class TestLinesAboutItems(FaultCase):
 
 
 class TestWatcherRunsTheChecks(FaultCase):
+    def test_the_watcher_keeps_watching_when_the_item_is_removed_before_its_line_prints(self):
+        self.notes(item("First", closes(1)))
+        self.answers({issue(1): CLOSED, issue(2): CLOSED})
+        later = self.sb.backlog_dir / "demo-later.md"
+        first = later.read_text()
+        files = [first.replace(item("First", closes(1)), ""), first.replace(closes(1), closes(2))]
+        code = f"""
+import trigger_lookups, trigger_watch
+trigger_lookups.CHECK_SECONDS = 1
+check, files = trigger_watch.TriggerWatch.check, {files!r}
+def changed_around_the_check(watch, clock):
+    if len(files) == 1:
+        open({str(later)!r}, "w").write(files.pop())
+    check(watch, clock)
+    if len(files) == 2:
+        open({str(later)!r}, "w").write(files.pop(0))
+trigger_watch.TriggerWatch.check = changed_around_the_check
+""" + WATCH_ONCE
+        res = self.sb.run_python(code, {"HC_TERMINAL_ID": ""})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("wake · closed example/app#2 ", res.stdout)
+
     def test_the_watcher_prints_a_trigger_once_across_two_runs_on_one_state_file(self):
         def watch() -> str:
             res = self.sb.run_python(WATCH_ONCE, {"HC_TERMINAL_ID": ""})

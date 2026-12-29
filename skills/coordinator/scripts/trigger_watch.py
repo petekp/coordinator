@@ -87,6 +87,7 @@ class TriggerWatch:
                 break
             if failure:
                 if self._failed(key, titles, failure, clock):
+                    self.next_key = keys[(position + 1) % len(keys)]
                     break
                 continue
             self.failures.pop(key, None)
@@ -109,15 +110,15 @@ class TriggerWatch:
             self.failing = {key: found for key, found in self.failing.items() if key in notes.held}
         return notes
 
-    def _name_who_waits_now(self) -> None:
-        """Put the items that wait on each trigger now on the lines about to print."""
+    def read_again(self) -> None:
+        """Before the lines print: name the items that wait on each trigger now, and drop the line of a
+        trigger that no Later item holds any more."""
         notes = self._read_notes() if self.has_lines() else None
         if not notes:
             return
         waiting = waiting_triggers(notes.items)
-        for found in (self.happened, self.failing):
-            for key, (what, titles) in found.items():
-                found[key] = (what, waiting[key][1] if key in waiting else titles)
+        self.happened = {key: (what, waiting[key][1]) for key, (what, _) in self.happened.items() if key in waiting}
+        self.failing = {key: (why, waiting[key][1]) for key, (why, _) in self.failing.items() if key in waiting}
 
     def _failed(self, key: str, titles: list, reason: str, clock) -> bool:
         """Note the failed lookup. True when this Mac cannot reach GitHub, so the rest would fail too."""
@@ -129,6 +130,8 @@ class TriggerWatch:
             return True
         if not entry:
             entry = self.failures[key] = {"since": time.time()}
+        if reason == trigger_lookups.NEVER_READ_TO_THE_END:
+            entry["since"] = min(entry["since"], time.time() - trigger_lookups.PART_READ_KEPT_SECONDS)
         limit = github_blind_limit(reason, FAILING_SECONDS)
         if not entry.get("told") and clock.awake_seconds_since(entry["since"]) >= limit:
             self.failing[key] = (f"for {limit // 60} minutes · {reason}", titles)
@@ -138,7 +141,6 @@ class TriggerWatch:
         return bool(self.happened or self.failing)
 
     def lines(self) -> list[str]:
-        self._name_who_waits_now()
         command = f"{fleet.SCRIPTS}/parked.py {self.domain}"
         if len(self.happened) > MOST_LINES:
             lines = [f"wake · {len(self.happened)} triggers of parked items happened · list them with {command}, "
