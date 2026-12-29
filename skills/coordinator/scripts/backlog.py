@@ -31,6 +31,7 @@ from typing import NamedTuple
 
 import fleet
 import notes_files
+import triggers
 from fleet import CONFIG, CheckError
 
 BYTES_PER_KB = 1000
@@ -224,13 +225,17 @@ class Notes:
     def later_items(self) -> list[Item]:
         return items(self.later(), line_of_heading(self.later_text, "## Later") + 1)
 
+    def later_line(self, item: Item) -> str:
+        """The line --resume prints for a Later item: its first line, then its triggers."""
+        return f"- {item.title}{triggers.shown_after_title(item.text)}"
+
     def later_hidden_and_shown(self) -> tuple[list[Item], list[Item]]:
         """The Later items that --resume leaves out, oldest first, and those it prints, up to LATER_LINES_CHARS."""
         every = self.later_items()
         shown: list[Item] = []
         chars = 0
         for item in reversed(every):
-            chars += len(f"- {item.title}") + 1
+            chars += len(self.later_line(item)) + 1
             if chars > LATER_LINES_CHARS:
                 break
             shown.insert(0, item)

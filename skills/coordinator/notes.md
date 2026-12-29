@@ -120,6 +120,24 @@ themselves.
 A new domain starts with both files: the notes file with its four sections,
 and the second file with `## Later` and `## Done`, each empty.
 
+## Triggers
+
+A Later item needs a `due:` mark, or a `wakes:` line of its own, indented like
+its text, in lower case, with nothing else on the line:
+
+- `wakes: release <owner>/<repo> <version>`: that release or a later one, or
+  a version tag when the repo has no releases. Drafts and pre-releases do not
+  count.
+- `wakes: closed <owner>/<repo>#<number>`: that pull request or issue closes.
+- `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`;
+  `wakes: slot`; `wakes: user`; `wakes: event <words>`. The watcher does not
+  act on these yet.
+
+The watcher prints one `wake` line when a `closed` or `release` trigger happens.
+Move the item to Open or take the trigger out. `<scripts>/parked.py <domain>`
+lists every item's triggers. When the user keeps an item, write
+`kept: YYYY-MM-DD` on a line of its own in it.
+
 ## Writing an item
 
 - Write the user's words as a quote after its date, as in
@@ -251,9 +269,10 @@ command:
   When Git tracks the file, it deletes only lines the last commit holds, so
   Git keeps them. Otherwise it first saves them to `<notes_dir>/trims/`.
 - The notes file is over its limit: take the trim steps below.
-- `--resume` hides older Later items, at most once every 7 days: bring the
-  user those items as one question, keep or drop each. Delete the dropped
-  ones, and give each kept one a short first line that names what wakes it.
+- At most once every 7 days each: Later items with no trigger; `wakes:`
+  lines it cannot read; and items to keep or drop, those untouched for 30
+  days and those `--resume` hides with no trigger. Bring the user the last as
+  one question.
 - A file under the older name is a separate file: see "The older name".
 
 ## Trim the notes

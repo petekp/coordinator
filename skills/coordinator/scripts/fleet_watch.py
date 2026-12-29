@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Wait until something in a coordinator's fleet needs attention, then exit. watch_help.py is its help."""
 import argparse
+import functools
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ import notes_files  # noqa: E402
 from due_steps import due_lines  # noqa: E402
 from mac_clock import MacClock  # noqa: E402
 from slot_watch import SlotWatch  # noqa: E402
+from trigger_watch import TriggerWatch  # noqa: E402
 from update_check import update_line  # noqa: E402
 from waiting_label import declare_waiting  # noqa: E402
 from watch_cache import StateSaver, load_json as load, prune_state  # noqa: E402
@@ -71,8 +73,7 @@ def print_rules(agents, owner, stop_waiting, later_reviewed):
             return
         signal.signal(signal.SIGALRM, give_up)
         signal.alarm(RULE_SECONDS)
-        for line in rule_lines(owning_agent["domain"], later_reviewed):
-            print(line, flush=True)
+        rule_lines(owning_agent["domain"], later_reviewed, out=functools.partial(print, flush=True))
     except BaseException as error:
         if isinstance(error, (KeyboardInterrupt, SystemExit)):
             raise
@@ -194,6 +195,7 @@ def main():
     github = GithubWatch(saved, started_at, args.domain, args.pr, enabled=not github_off,
                          inbox_enabled=inbox_enabled, new_prs_enabled=new_prs_enabled)
     quiet = QuietReminder(saved, args.domain if fleet_shown else None)
+    parked = TriggerWatch(saved, args.domain, not github_off, started_at)
     clock = MacClock(saved.get("clock"))
     owner_missing_since = None
     name_missing_since = {name: None for name in args.agent if not agents_seen.get(name, {}).get("present")}
@@ -212,6 +214,7 @@ def main():
         state_saver.save({"source": STATE_SOURCE, "agents": agents_seen, "pending": pending,
                           "last_wake_at": last_wake_at, "clock": clock.reading(), "watched_agents": watched_names(),
                           "due_fired": due_fired, "later_reviewed": later_reviewed, **github.saved_fields(), **quiet.saved_fields(),
+                          **parked.saved_fields(),
                           "slot_wake": bool(args.domain) and fleet_shown}, force=force)
 
     def prune():
@@ -295,11 +298,15 @@ def main():
                 if blind:
                     return end(blind)
 
+            if time.time() >= parked.next_check_at:
+                parked.check(clock)
             save_state(events)
             quiet.poll(last_agents)
 
             now = time.time()
-            if events and first_event_at is None:
+            if not (events or parked.has_lines()):
+                first_event_at = None
+            elif first_event_at is None:
                 first_event_at = now
             if first_urgent_at is None and any(URGENT.search(line) for line in events):
                 first_urgent_at = now
@@ -308,8 +315,9 @@ def main():
             reminder_due = wake_at is None and quiet.due(last_agents, last_wake_at + NON_URGENT_GAP_SECONDS)
             if events_due or reminder_due:
                 event_stream.close()
-                for line in events:
+                for line in events + parked.lines():
                     print(line, flush=True)
+                parked.printed()
                 for line in quiet.take_line(last_agents):
                     print(line, flush=True)
                 last_wake_at = now
@@ -327,7 +335,7 @@ def main():
             if now >= next_alive_at:
                 print("alive", flush=True)
                 next_alive_at = now + ALIVE_SECONDS
-            deadlines = [now + AGENT_POLL_SECONDS, next_pr_poll, next_alive_at]
+            deadlines = [now + AGENT_POLL_SECONDS, next_pr_poll, next_alive_at, parked.next_check_at]
             if agents is not None:
                 mono_now = time.monotonic()
                 if owner_missing_since is not None:

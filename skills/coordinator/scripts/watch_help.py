@@ -100,6 +100,17 @@ Other events:
                                  one is shown after its parent's first words.
                                  It prints once for the date and the entry's
                                  own first 60 characters.
+  wake · <trigger> · <what happened> · parked: "<item>", … · …
+                                 with --domain: a `wakes: closed` or
+                                 `wakes: release` line in the notes' Later
+                                 section happened. GitHub is asked every 5
+                                 minutes. It prints once for the trigger,
+                                 however the item is edited or moved. More
+                                 than 3 at once print one line that counts
+                                 them. parked.py DOMAIN lists them.
+  wake unchecked · <trigger> · GitHub lookups failed for <n> minutes · …
+                                 with --domain: that trigger cannot be looked
+                                 up, so it may have happened. It prints once.
   issue <number> · <title> · <url>
                                  with --domain: an open issue was created in
                                  a repo the domain owns, and neither the
@@ -143,10 +154,14 @@ They never end the watch on their own:
   rule · <text>                  a standing rule and its command: delegates
                                  quiet for idle_hours (24 by default) that
                                  could be ended now, notes over a size
-                                 limit or with a stray copy, Later items that
-                                 --resume hides (at most weekly), and an update
-                                 to these skills, checked at most daily. Follow
-                                 each.
+                                 limit or with a stray copy, and an update
+                                 to these skills, checked at most daily. At
+                                 most once in 7 days each: Later items with no
+                                 trigger, `wakes:` lines that cannot be read,
+                                 and Later items to keep or drop, which are
+                                 those untouched for 30 days by git blame or
+                                 `kept:` date and those --resume hides with no
+                                 trigger. Follow each.
 
 A delegate ended with delegate_end.py prints no `gone` and no `no agent`.
 
@@ -159,8 +174,8 @@ with status 2.
 sees output and sends no quiet-task check-in. It needs nothing.
 
 The state file keeps the last snapshot, held events, the last exit time,
-which quiet delegates were announced and when the Later review line last
-printed, so a change made while the watch was not running fires once it is armed
+which quiet delegates were announced, when the weekly lines about Later items
+last printed and which triggers have printed, so a change made while the watch was not running fires once it is armed
 again. The first run with a new state file records a snapshot and waits,
 apart from `due` lines, which print once whenever their date has come.
 A delegate that comes back after `gone` starts a new snapshot. It also
