@@ -1,7 +1,8 @@
 """The agent programs that can draw a project's icon or write text for one, and how each is run.
 
-A README is a stranger's text. A program that reads one here gets no tool that opens a file, runs a command or uses the
-network, sees no MCP server, and leaves no session behind.
+A README is a stranger's text. The programs in READS_STRANGERS answer with no tool that opens a file, runs a command or
+uses the network, and leave no session behind. Codex keeps a code tool and sub-agents that no setting removes, so it never
+gets a README.
 """
 
 import base64
@@ -24,6 +25,7 @@ AGY_ACTIONS = ("command", "write_file", "read_url", "execute_url", "mcp")
 CODEX_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "hooks", "memories")
 AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
 WRITER = "icon-writer"
+READS_STRANGERS = ("agy", "claude")
 
 
 class IconError(Exception):
@@ -55,7 +57,10 @@ def run(command, folder, seconds, typed="", is_done=lambda: False):
     with tempfile.TemporaryFile("w+", dir=folder) as given, tempfile.TemporaryFile("w+", dir=folder, errors="replace") as printed:
         given.write(typed)
         given.seek(0)
-        process = subprocess.Popen(command, cwd=folder, env=environment, stdin=given, stdout=printed, stderr=printed, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, cwd=folder, env=environment, stdin=given, stdout=printed, stderr=printed, start_new_session=True)
+        except OSError as e:
+            raise IconError(f"{command[0]} did not start. {e.strerror}.") from e
         deadline = time.monotonic() + seconds
         try:
             while time.monotonic() < deadline and process.poll() is None and not is_done():
@@ -87,6 +92,18 @@ def agy_settings(*more_denied):
     return json.dumps({"permissions": {"deny": [f"{action}(*)" for action in (*AGY_ACTIONS, *more_denied)]}})
 
 
+def find_agy():
+    """agy's path. Raises when nobody is signed in, before agy can ask for a sign-in."""
+    agy = find("agy")
+    try:
+        is_signed_in = subprocess.run([agy, "login", "--status"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        is_signed_in = False
+    if not is_signed_in:
+        raise IconError("agy is not signed in.")
+    return agy
+
+
 def forget(agy, conversation, folder):
     """Deletes a conversation that agy saved. Its own command leaves the transcript, which holds the README."""
     if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", conversation):
@@ -95,7 +112,7 @@ def forget(agy, conversation, folder):
 
 
 def ask_agy(instructions, material, folder, picture, seconds):
-    agy = find("agy")
+    agy = find_agy()
     agents = os.path.join(folder, ".agents", "agents")
     os.makedirs(agents, exist_ok=True)
     with open(os.path.join(agents, f"{WRITER}.md"), "w") as f:
@@ -107,12 +124,12 @@ def ask_agy(instructions, material, folder, picture, seconds):
                    "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings("read_file"),
                    "-p", material], folder, seconds)
     said = events(printed)
-    for conversation in {str(e.get("conversation_id")) for e in said if e.get("event") == "init"}:
-        forget(agy, conversation, folder)
+    started = next((e for e in said if e.get("event") == "init"), {})
+    forget(agy, str(started.get("conversation_id")), folder)
     results = [e.get("result") or {} for e in said if e.get("event") == "result"]
     if not results or results[-1].get("status") != "SUCCESS":
         raise IconError("agy gave no answer. " + end_of(printed))
-    return results[-1].get("response", "")
+    return results[-1].get("response") or ""
 
 
 def codex_command(folder, picture, *more):
@@ -150,7 +167,7 @@ def ask_claude(instructions, material, folder, picture, seconds):
     results = [e for e in events(printed) if e.get("type") == "result"]
     if not results or results[-1].get("is_error"):
         raise IconError("Claude Code gave no answer. " + end_of(printed))
-    return results[-1].get("result", "")
+    return results[-1].get("result") or ""
 
 
 ASK = {"agy": ask_agy, "codex": ask_codex, "claude": ask_claude}

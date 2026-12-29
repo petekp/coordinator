@@ -3,6 +3,8 @@
 
 describe_icon.py --with=agy,codex,claude [--name=<name>] [--readme=<text>] [--logo=<picture>]...
 
+Codex describes only when the others cannot, and gets the name alone.
+
 Prints JSON: `subject`, the description that make_icon.py draws, and `logo`, the picture it follows or null.
 On failure it prints one sentence to stderr and exits 1.
 """
@@ -16,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from icon_programs import NAMES, IconError, ask
+from icon_programs import READS_STRANGERS, IconError, ask
 
 SECONDS_PER_PROGRAM = 90
 MOST_CHARACTERS = 700
@@ -78,10 +80,14 @@ def as_picture(logo, folder):
 
 
 def describe(programs, name, readme, picture, folder):
-    problem = IconError("No program here can describe an icon.")
-    for program in programs:
+    """The description, and whether it follows the picture."""
+    asks = [(p, material(name, readme, bool(picture)), picture) for p in READS_STRANGERS if p in programs]
+    if name and "codex" in programs:
+        asks.append(("codex", material(name, "", False), None))
+    problem = IconError("No program here can describe this project's icon.")
+    for program, text, shown in asks:
         try:
-            return cleaned(ask(program, INSTRUCTIONS, material(name, readme, bool(picture)), folder, picture, SECONDS_PER_PROGRAM))
+            return cleaned(ask(program, INSTRUCTIONS, text, folder, shown, SECONDS_PER_PROGRAM)), bool(shown)
         except IconError as e:
             problem = e
     raise problem
@@ -98,12 +104,11 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as folder:
             found = next(((logo, picture) for logo in args.logo for picture in [as_picture(logo, folder)] if picture), (None, None))
-            programs = [p for p in args.programs.split(",") if p in NAMES]
-            subject = describe(programs, args.name.strip(), args.readme, found[1], folder)
+            subject, follows_logo = describe(args.programs.split(","), args.name.strip(), args.readme, found[1], folder)
     except (IconError, OSError) as e:
         print(e, file=sys.stderr)
         return 1
-    print(json.dumps({"subject": subject, "logo": found[0]}))
+    print(json.dumps({"subject": subject, "logo": found[0] if follows_logo else None}))
     return 0
 
 

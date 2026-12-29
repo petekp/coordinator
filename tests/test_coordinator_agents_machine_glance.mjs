@@ -7,7 +7,7 @@ import { herdrAddress, machineDetails, machineStatus, parseHerdrNames, parseSnap
 const MODULES = {
   "gpui-kit": ["div", "image", "svg", "Background", "PathBuilder"],
   "gpui-base": ["Popup", "h_flex", "v_flex"],
-  herdr: ["appHome", "checking", "exec", "home", "layout", "notify", "openOverlay", "pickFiles", "readTextFile", "run", "setShared", "settings", "shared", "watchFolder", "window", "writeTextFile"],
+  herdr: ["appHome", "checking", "exec", "home", "knownAgents", "layout", "notify", "openOverlay", "pickFiles", "readTextFile", "run", "setShared", "settings", "shared", "watchFolder", "window", "writeTextFile"],
 };
 const stubOf = (names) => `data:text/javascript,${encodeURIComponent(names.map((n) => `export const ${n} = globalThis.stubs.${n};`).join("\n"))}`;
 registerHooks({ resolve: (name, context, next) => (MODULES[name] ? { url: stubOf(MODULES[name]), shortCircuit: true } : next(name, context)) });

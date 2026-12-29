@@ -5,16 +5,17 @@ import { InputState } from "gpui-base";
 import { div } from "gpui-kit";
 import { closeOverlay, machines, notify, openOverlay, props, run } from "herdr";
 import { icon } from "./icon.js";
-import { iconDrawers, readersOf } from "./icon-programs.js";
+import { iconDrawers, newProjectNote, scriptNames } from "./icon-programs.js";
 import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, NOTE_LINE_HEIGHT, NOTE_PADDING, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, note, rule } from "./menu-parts.js";
-import { setWantsIcon, wantsIcon } from "./new-project-icon.js";
+import { expectProject, setWantsIcon, wantsIcon } from "./new-project-icon.js";
 import { sidebarWidth } from "./sidebar.js";
 import { folderOn, knownProgramsOn, programsOn } from "./start-programs.js";
 
 const WIDTH = 220;
 const NEW_PROJECT_FOLDER = "~/Code";
 const MOST_PROGRAMS = 8;
-const ICON_NOTE_LINES = 3;
+// About how many characters of the note under "Draw an icon" fit on a line.
+const NOTE_LINE_LENGTH = 33;
 // From the sidebar's edge to the menu, and from the middle of the plus up to the menu's top.
 const MENU_GAP = 4;
 const ABOVE_PLUS = 14;
@@ -42,7 +43,7 @@ export async function openProjectMenu(y) {
   const names = readyMachines();
   const hasOtherMachines = names.some(Boolean);
   const drawers = iconDrawers();
-  const iconHeight = drawers.length ? RULE_HEIGHT + ITEM_HEIGHT + ICON_NOTE_LINES * NOTE_LINE_HEIGHT + NOTE_PADDING : 0;
+  const iconHeight = drawers.length ? RULE_HEIGHT + ITEM_HEIGHT + Math.ceil(newProjectNote(drawers, true).length / NOTE_LINE_LENGTH) * NOTE_LINE_HEIGHT + NOTE_PADDING : 0;
   const height = FRAME_HEIGHT + 3 * HEADING_HEIGHT + 2 * FIELD_HEIGHT + iconHeight + Math.max(programsHeight(programs), hasOtherMachines ? MOST_PROGRAMS * ITEM_HEIGHT : 0)
     + (hasOtherMachines ? HEADING_HEIGHT + names.length * ITEM_HEIGHT : 0);
   openBeside(y, height, { kind: "project", programs, drawers });
@@ -109,11 +110,13 @@ export class ProjectMenu {
   async start(program) {
     if (this.isStarting) return;
     this.isStarting = true;
-    const name = this.name.value().trim() || "New project";
+    const typed = this.name.value().trim();
+    const name = typed || "New project";
     const { machine } = this;
     const { overlay } = props();
     try {
       const folder = await folderOn(machine, this.folder.value());
+      if (wantsIcon() && this.drawers.length) expectProject({ shownName: name, name: typed, folder, machine, programs: scriptNames(this.drawers) });
       run("space.new", { name, folder: folder || undefined, tab: name, argv: program.run, machine: machine ?? "" });
       closeOverlay(overlay);
     } catch (e) {
@@ -124,13 +127,12 @@ export class ProjectMenu {
 
   iconItems(t) {
     if (!this.drawers.length) return [];
-    // A logo on another machine is not sent.
-    const parts = this.machine ? "name and README" : "name, README and logo";
+    const isOnThisComputer = !this.machine;
     const isChosen = wantsIcon();
     return [
       rule(t),
       item(t, { id: "draw-icon", icon: menuIcon(t, "square-pen"), label: "Draw an icon", isChosen, click: (_e, cx) => { setWantsIcon(!isChosen); cx.notify(); } }),
-      note(t, isChosen ? `Sends its ${parts} to ${readersOf(this.drawers)}.` : "Sends nothing. The project shows its letter."),
+      note(t, isChosen ? newProjectNote(this.drawers, isOnThisComputer) : "Sends nothing. The project shows its letter."),
     ];
   }
 

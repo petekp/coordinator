@@ -24,7 +24,7 @@ import uuid
 import zlib
 
 import icon_svg
-from icon_programs import NAMES, IconError, agy_settings, ask, draw_with_codex, end_of, find, run
+from icon_programs import NAMES, IconError, agy_settings, ask, draw_with_codex, end_of, find_agy, run
 
 SIZE = 160
 WORKING_SIZE = 512
@@ -77,7 +77,7 @@ def is_complete(path):
 def ask_agy(subject, folder, logo, seconds=SECONDS_PER_TRY):
     """One request. Returns the image's path, or None with what agy said."""
     name = "icon_" + uuid.uuid4().hex[:12]
-    command = [find("agy"), "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
+    command = [find_agy(), "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
                "-p", request(subject, name, logo)]
 
     def finished_image():

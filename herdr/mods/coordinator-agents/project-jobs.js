@@ -3,6 +3,7 @@
 // `agent.next` follows, and answering the keys bound to this mod.
 
 import { agents, focused, nextCommand, setAgentOrder, setShared, shared, spaces, terminals } from "herdr";
+import { drawNewProjects } from "./new-project-icon.js";
 import { IconJobs } from "./project-icons.js";
 import { isOnAwayMachine } from "./project-machines.js";
 import { projectBeside, rowAt, sessionOrder } from "./project-rows.js";
@@ -45,6 +46,7 @@ export function startJobs(list, cx) {
 }
 
 export function runJobs(list, projects) {
+  drawNewProjects();
   list.icons.run();
   list.view.applyTabRequests(terminals());
   list.view.ensureColors(agents());

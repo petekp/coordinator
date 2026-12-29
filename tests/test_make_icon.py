@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -15,7 +16,9 @@ with mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.object(sys,
 
 
 def setUpModule():
-    only_stand_ins = (mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), mock.patch.object(icon_programs, "INSTALL_FOLDERS", ()))
+    empty = tempfile.mkdtemp()
+    unittest.addModuleCleanup(shutil.rmtree, empty)
+    only_stand_ins = (mock.patch.dict(os.environ, {"PATH": empty, "HOME": empty, "CODEX_HOME": empty}), mock.patch.object(icon_programs, "INSTALL_FOLDERS", ()))
     for patch in only_stand_ins:
         patch.start()
         unittest.addModuleCleanup(patch.stop)
@@ -100,13 +103,13 @@ class AskAgyTest(unittest.TestCase):
             make_icon.write_png(image, [[(*CORAL, 255)]])
             agy = os.path.join(folder, "agy")
             with open(agy, "w") as f:
-                f.write(f'#!/bin/sh\necho $$ > "{folder}/pid"\nexec sleep 60\n')
+                f.write(f'#!/bin/sh\n[ "$1" = login ] && exit 0\necho $$ > "{folder}/pid"\nexec /bin/sleep 60\n')
             os.chmod(agy, 0o755)
             pid_file = os.path.join(folder, "pid")
 
             def saved(_name):
                 return image if os.path.exists(pid_file) and os.path.getsize(pid_file) else None
-            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}), \
+            with mock.patch.dict(os.environ, {"PATH": folder}), \
                     mock.patch.object(make_icon, "saved_image", side_effect=saved):
                 self.assertEqual(make_icon.ask_agy("a kite", folder, None), (image, ""))
             with open(pid_file) as f, self.assertRaises(ProcessLookupError):
@@ -115,7 +118,7 @@ class AskAgyTest(unittest.TestCase):
 
 class FindAgyTest(unittest.TestCase):
     def test_agy_is_found_in_its_install_folder_when_the_path_lacks_it(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+        with tempfile.TemporaryDirectory() as folder:
             with mock.patch.object(icon_programs, "INSTALL_FOLDERS", (folder,)):
                 with self.assertRaisesRegex(icon_programs.IconError, "not installed"):
                     icon_programs.find("agy")

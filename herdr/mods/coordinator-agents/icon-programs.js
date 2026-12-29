@@ -21,3 +21,12 @@ export const scriptNames = (drawers) => drawers.map((d) => d.script);
 export function readersOf([first, ...others]) {
   return others.length ? `${first.through}, or ${others.map((d) => d.company).join(" or ")} if that fails` : first.through;
 }
+
+// What a new project's icon sends, and to whom. Codex gets no README: see icon_programs.py.
+export function newProjectNote(drawers, sendsLogo) {
+  const readers = drawers.filter((d) => d.key !== "codex");
+  if (!readers.length) return `Sends its name to ${readersOf(drawers)}.`;
+  const sent = `Sends its ${sendsLogo ? "name, README and logo" : "name and README"} to ${readersOf(readers)}.`;
+  if (readers.length === drawers.length) return sent;
+  return `${sent} OpenAI may get its ${sendsLogo ? "name, logo" : "name"} and description.`;
+}
