@@ -20,15 +20,16 @@ def parked_rules(notes, domain, reviewed_at, now):
         last = reviewed_at.get(key)
         return not (isinstance(last, (int, float)) and 0 <= now - last < LATER_REVIEW_EVERY_SECONDS)
 
-    checks = [(f"{domain} untriggered", parked_items.untriggered_line),
-              (f"{domain} unreadable", parked_items.unreadable_line),
-              (domain, lambda items: parked_items.review_line(notes, items, now))]
+    checks = [(f"{domain} untriggered", lambda read: parked_items.untriggered_line(read.items)),
+              (f"{domain} unreadable",
+               lambda read: parked_items.unreadable_line(domain, read.items, read.open_fences)),
+              (domain, lambda read: parked_items.review_line(notes, read.items, now))]
     waiting = [(key, make) for key, make in checks if due(key)]
     if not waiting:
         return
-    items = parked_items.read(notes.files).items
+    read = parked_items.read(notes.files)
     for key, make in waiting:
-        line = make(items)
+        line = make(read)
         if line:
             yield key, line
 

@@ -12,12 +12,12 @@ import fleet
 from pr_checks import ROLLUP_FIELDS, checks_state
 
 
-def run_json(*args, cwd=None):
+def run_json(*args, cwd=None, timeout=fleet.COMMAND_TIMEOUT_SECONDS):
     """The command's parsed stdout and why it failed. Either is None when there is none."""
     try:
-        out = subprocess.run(args, capture_output=True, text=True, cwd=cwd, timeout=fleet.COMMAND_TIMEOUT_SECONDS)
+        out = subprocess.run(args, capture_output=True, text=True, cwd=cwd, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return None, f"{args[0]} timed out after {fleet.COMMAND_TIMEOUT_SECONDS} seconds"
+        return None, f"{args[0]} timed out after {round(timeout)} seconds"
     except OSError as error:
         return None, f"{args[0]} did not run: {error}"
     failure = None

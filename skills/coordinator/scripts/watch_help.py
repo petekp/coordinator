@@ -104,7 +104,9 @@ Other events:
                                  with --domain: a `wakes: closed` or
                                  `wakes: release` line in the notes' Later
                                  section happened. GitHub is asked every 5
-                                 minutes. It prints once for the trigger,
+                                 minutes, and about a repo with over 100
+                                 releases or tags hourly. One check takes at
+                                 most 20 seconds. It prints once for the trigger,
                                  however the item is edited or moved. More
                                  than 3 at once print one line that counts
                                  them. parked.py DOMAIN lists them.
@@ -157,7 +159,8 @@ They never end the watch on their own:
                                  limit or with a stray copy, and an update
                                  to these skills, checked at most daily. At
                                  most once in 7 days each: Later items with no
-                                 trigger, `wakes:` lines that cannot be read,
+                                 trigger, `wakes:` lines and open code fences
+                                 that cannot be read,
                                  and Later items to keep or drop, which are
                                  those untouched for 30 days by git blame or
                                  `kept:` date and those --resume hides with no

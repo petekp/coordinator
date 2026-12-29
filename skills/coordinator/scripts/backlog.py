@@ -267,7 +267,7 @@ class Notes:
         largest = "; ".join(f"\"{cut(item.title, LARGEST_ITEM_TITLE_CHARS)}\" {kb(size(item.text))}"
                             for item in self.largest_open_items())
         return (f"Its largest Open items: {largest}. Move each item with nothing in flight to the Later section of "
-                f"{self.files.later}, with a first line that names what wakes it, and move decisions to the "
+                f"{self.files.later}, with a trigger that says what wakes it, and move decisions to the "
                 f"project's own record, leaving a link. Then run {fleet.SCRIPTS}/backlog_check.py with --since.")
 
     def what_to_do_when_done_is_over(self) -> str:

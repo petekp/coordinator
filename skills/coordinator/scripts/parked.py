@@ -35,8 +35,11 @@ def state_of(trigger, github_off):
 def listing(domain, today):
     github = config.effective_config(domain)["github"]
     github_off = github == "off" or (github == "auto" and shutil.which("gh") is None)
-    found = parked_items.read(fleet.domain_files(domain)).items
+    read = parked_items.read(fleet.domain_files(domain))
+    found = read.items
     out = [f"{len(found)} parked items in the {domain} notes"]
+    out += [f"{path.name} line {line} · a code fence that never closes hides every trigger after it"
+            for path, line in read.open_fences]
     for parked in found:
         out.append(f"{parked.place} · {parked.title}")
         wake = triggers.wake_lines(parked.item.text)

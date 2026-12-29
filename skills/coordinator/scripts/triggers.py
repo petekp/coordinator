@@ -45,11 +45,11 @@ class Trigger(NamedTuple):
 
 
 class WakeLines(NamedTuple):
-    """The triggers, and each unreadable line with its offset from the first line of the text. fence_left_open is
-    true when a code fence never closes, which hides every line after it."""
+    """The triggers, and each unreadable line with its offset from the first line of the text. open_fence is the
+    offset of a code fence that never closes, which hides every line after it, or None."""
     triggers: list
     unreadable: list
-    fence_left_open: bool
+    open_fence: int | None
 
 
 def parse(line: str) -> Trigger | None:
@@ -73,22 +73,22 @@ def parse(line: str) -> Trigger | None:
 
 
 def wake_lines(text: str) -> WakeLines:
-    found, unreadable, in_fence = [], [], False
+    found, unreadable, open_fence = [], [], None
     for offset, line in enumerate(text.splitlines()):
         marker = LIST_ENTRY.match(line)
         body = line[marker.end():] if marker else line
         if CODE_FENCE.match(body):
-            in_fence = not in_fence
+            open_fence = offset if open_fence is None else None
             continue
         body = body.strip()
-        if in_fence or not WAKES.match(body):
+        if open_fence is not None or not WAKES.match(body):
             continue
         trigger = None if marker else parse(body)
         if trigger:
             found.append(trigger)
         else:
             unreadable.append((offset, line.strip()))
-    return WakeLines(found, unreadable, in_fence)
+    return WakeLines(found, unreadable, open_fence)
 
 
 def checked_off(item_text: str) -> bool:

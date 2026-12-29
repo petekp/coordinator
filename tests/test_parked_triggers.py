@@ -13,7 +13,7 @@ add_script_paths()
 import triggers  # noqa: E402
 
 FAKE_GH = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 folder = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(folder, "gh-calls"), "a") as log:
     log.write(sys.argv[2] + "\\n")
@@ -21,8 +21,12 @@ with open(os.path.join(folder, "gh-answers.json")) as f:
     answers = json.load(f)
 answer = answers.get(sys.argv[2])
 if answer is None:
-    print("gh: Not Found (HTTP 404)", file=sys.stderr)
+    answer = "gh: Not Found (HTTP 404)"
+if isinstance(answer, str):
+    print(answer, file=sys.stderr)
     sys.exit(1)
+if isinstance(answer, dict) and "sleep" in answer:
+    time.sleep(answer["sleep"])
 print(json.dumps(answer))
 """
 
@@ -98,7 +102,7 @@ class TestParsing(unittest.TestCase):
                          ["release example/app 2.4", "closed example/app#198", "wakes: files src/a.ts src/index/"[7:],
                           "slot", "user", "event a second report"])
         self.assertEqual(len(found.unreadable), 7)
-        self.assertFalse(found.fence_left_open)
+        self.assertIsNone(found.open_fence)
 
     def test_versions_compare_by_number_and_a_suffix_is_not_a_version(self):
         wanted = triggers.version_of("2.4.0")

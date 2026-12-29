@@ -24,6 +24,7 @@ import triggers
 KEEP_OR_DROP_DAYS = 30
 TITLE_CHARS = 60
 NAMED_IN_A_LINE = 5
+UNREADABLE_CHARS = 80
 BLAME_SECONDS = 10
 KEPT = re.compile(r"^\s*kept: (\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 BLAME_HEADER = re.compile(r"^([0-9a-f]{40,64}) \d+ (\d+)")
@@ -43,10 +44,12 @@ class Parked(NamedTuple):
 
 
 class Read(NamedTuple):
-    """The parked items; the key of every trigger anywhere in the notes; and whether the notes were read in
-    full, so that a key they lack is one they no longer hold."""
+    """The parked items; the key of every trigger anywhere in the notes; and each code fence that never closes,
+    as its file and line. The notes are read in full, so that a key they lack is one they no longer hold, when
+    complete is true."""
     items: list
     held: set
+    open_fences: list
     complete: bool
 
 
@@ -71,16 +74,17 @@ def read(files: notes_files.DomainFiles) -> Read:
     texts = [(files.notes, files.notes.read_text())]
     if files.later.is_file():
         texts.append((files.later, files.later.read_text()))
-    items, held, fence_left_open, has_later = [], set(), False, False
+    items, held, open_fences, has_later = [], set(), [], False
     for path, text in texts:
         whole = triggers.wake_lines(text)
         held |= {trigger.key for trigger in whole.triggers}
-        fence_left_open = fence_left_open or whole.fence_left_open
+        if whole.open_fence is not None:
+            open_fences.append((path, whole.open_fence + 1))
         for first, section in later_sections(text):
             has_later = True
             items += [Parked(path, item) for item in backlog.items(section, first)
                       if not triggers.checked_off(item.text)]
-    return Read(items, held, has_later and not fence_left_open)
+    return Read(items, held, open_fences, has_later and not open_fences)
 
 
 def line_times(path: Path, now: float) -> dict[int, float] | None:
@@ -166,12 +170,14 @@ def untriggered_line(parked: list[Parked]) -> str | None:
             f"Give each a `due:` or `wakes:` line, as {backlog.TRIM_STEPS} says under Triggers.")
 
 
-def unreadable_line(parked: list[Parked]) -> str | None:
-    found = [f"{one.path.name} line {one.item.line + offset} `{text}`"
-             for one in parked for offset, text in triggers.wake_lines(one.item.text).unreadable]
+def unreadable_line(domain: str, parked: list[Parked], open_fences: list) -> str | None:
+    found = [f"{path.name} line {line} opens a code fence that never closes, which hides every trigger after it"
+             for path, line in open_fences]
+    found += [f"{one.path.name} line {one.item.line + offset} `{backlog.cut(text, UNREADABLE_CHARS)}`"
+              for one in parked for offset, text in triggers.wake_lines(one.item.text).unreadable]
     if not found:
         return None
     more = f", and {len(found) - NAMED_IN_A_LINE} more" if len(found) > NAMED_IN_A_LINE else ""
-    return (f"in your notes, {len(found)} `wakes:` line{'s' if len(found) > 1 else ''} cannot be read: "
-            f"{', '.join(found[:NAMED_IN_A_LINE])}{more} · Fix each, as {backlog.TRIM_STEPS} says under Triggers. "
-            f"{fleet.SCRIPTS}/parked.py lists every one.")
+    return (f"in your notes, {len(found)} trigger line{'s or fences' if len(found) > 1 else ' or fence'} cannot "
+            f"be read: {', '.join(found[:NAMED_IN_A_LINE])}{more} · Fix each, as {backlog.TRIM_STEPS} says under "
+            f"Triggers. {fleet.SCRIPTS}/parked.py {domain} lists every one.")
