@@ -137,11 +137,10 @@ its text, in lower case, with nothing else on the line:
 In a domain the config's `parked_offer_domains` lists, a `parked offer` line
 names the oldest `wakes: slot` item. `<scripts>/parked.py <domain> --ready`
 lists them all. Within 30 minutes, start it with `delegate_start.py --parked`,
-with the ready items that touch the same files or screen in one brief, and move
-them to Open. An offer reserves no slot. When the start is refused because too
-few are free, keep the brief: your turn stays, and another offer follows. When
-you have a reason not to start, let the offer pass: you get no other for 4
-hours. When the same wake asks you to keep or drop items, ask that
+with the ready items that touch the same files or screen in one brief. Move
+them to Open once it runs. An offer reserves no slot: when the start is refused
+for want of one, keep the brief, and another offer follows. When you have a
+reason not to start, let the offer pass: you get no other for 4 hours. When the same wake asks you to keep or drop items, ask that
 first: an offer can name one of them.
 
 The watcher prints one `wake` line when a `closed` or `release` trigger happens.
