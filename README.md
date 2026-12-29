@@ -144,6 +144,21 @@ layout, and shows a dot when one exists. Clicking the dot gives you a
 line to paste to your agent, which updates the files you haven't edited and
 asks about the rest. The agent asks at install whether to keep the check.
 
+### Go back to where you were
+
+The two arrows at the left of the sidebar's top row work like a browser's. Back
+shows the tab and pane you were in before, in any space, and Forward returns.
+They skip tabs that have closed and places you passed through in under a second.
+An arrow with nowhere to go is dim. The history starts empty each time the app
+starts, and after an update to the `coordinator-topbar` mod.
+
+A mouse's back and forward buttons do the same anywhere in the window. The
+arrows hide when the sidebar is narrow or folded to its rail. To use keys,
+which work then too, bind `coordinator-topbar.back` and
+`coordinator-topbar.forward` in `keys.json`. The arrows, mouse buttons and keys
+all need the sidebar shown or folded to its rail: while `layout.toggle` hides
+it, they do nothing and no places are recorded.
+
 ### Point an agent at another session
 
 In the projects list, right-click a session and choose "Copy session reference".
