@@ -61,6 +61,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import fleet  # noqa: E402
+import parked_offers  # noqa: E402
 import slot_queue  # noqa: E402
 from background_tasks import is_working  # noqa: E402
 from fleet import CheckError  # noqa: E402
@@ -145,12 +146,15 @@ def main() -> int:
     parser.add_argument("--send", metavar="TEXT", help="send this text to the --to delegate when the check allows it")
     parser.add_argument("--starting", metavar="AGENT", help="the start that follows creates this delegate")
     parser.add_argument("--resuming", metavar="AGENT", help="the start resumes this ended delegate")
+    parser.add_argument("--parked", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--terminals", metavar="FILE", help="read a saved JSON list of `hc get` output instead of running hc")
     args = parser.parse_args()
     if args.send is not None and not args.to:
         parser.error("--send needs --to <agent>")
     if args.send is not None and not args.send.strip():
         parser.error("--send needs the text to send")
+    if args.parked and not (args.starting or args.resuming):
+        parser.error("--parked needs --starting or --resuming")
 
     try:
         herd = fleet.Fleet(args.terminals)
@@ -182,7 +186,8 @@ def main() -> int:
 
     with slot_queue.log_lock():
         now = time.time()
-        slots = slot_queue.Slots(herd, slot_queue.read_entries(now), now)
+        entries = slot_queue.read_entries(now)
+        slots = slot_queue.Slots(herd, entries, now)
         global_limit = slots.limit
         entry = dict(coordinator=coordinator, to=args.to, working=count, global_working=slots.occupied)
         if delegate:
@@ -204,6 +209,12 @@ def main() -> int:
             print(f"REFUSED  {coordinator}: {count} of {cap_limit} working;{not_sent} queue {step} in Open until one settles")
             record(dict(entry, decision="refused: cap"))
             allowed = False
+        elif args.parked:
+            problem = parked_offers.use(herd, slots, entries, domain, now, int(start_holds_its_slot))
+            print(f"REFUSED  {coordinator}: no parked start, {problem}" if problem
+                  else f"ALLOWED  {coordinator}: {counts}; parked work")
+            record(dict(entry, decision="refused: parked") if problem else dict(entry, decision="allowed", adds=True))
+            allowed = not problem
         elif start_holds_its_slot:
             print(f"ALLOWED  {coordinator}: {counts}; {starting} already holds a slot from an allowed start")
             record(dict(entry, decision="allowed", adds=False))

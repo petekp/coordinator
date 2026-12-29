@@ -60,6 +60,15 @@ Urgent events:
 
 Other events:
 
+  parked offer · <n> parked items ready, next: "<item>" (<place>) · …
+                                 with --domain, for a domain in the config's
+                                 parked_offer_domains: a global slot is free
+                                 for parked work, the oldest `wakes: slot`
+                                 item in Later next. Start it with
+                                 delegate_start.py --parked before the time it
+                                 names, or let it pass. parked_offers.py says
+                                 when one is made.
+
   report <agent> <path> · <n> questions, <n> issues, <n> findings
                                  its REPORT.md changed and its turn ended.
                                  The counts are the list entries under the

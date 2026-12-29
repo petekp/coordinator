@@ -131,8 +131,15 @@ its text, in lower case, with nothing else on the line:
   count.
 - `wakes: closed <owner>/<repo>#<number>`: that pull request or issue closes.
 - `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`;
-  `wakes: slot`; `wakes: user`; `wakes: event <words>`. The watcher does not
-  act on these yet.
+  `wakes: user`; `wakes: event <words>`. The watcher does not act on these yet.
+- `wakes: slot`: a fix or leftover that is ready to start when a slot is free.
+
+In a domain the config's `parked_offer_domains` lists, a `parked offer` line
+names the oldest `wakes: slot` item. `<scripts>/parked.py <domain> --ready`
+lists them all. Within 30 minutes, start it with `delegate_start.py --parked`,
+with the ready items that touch the same files or screen in one brief, and move
+them to Open. When you have a reason not to, let the offer pass: you get no
+other for 4 hours.
 
 The watcher prints one `wake` line when a `closed` or `release` trigger happens.
 Move the item to Open or take the trigger out. An item parked on a trigger that

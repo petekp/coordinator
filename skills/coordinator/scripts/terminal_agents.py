@@ -47,6 +47,7 @@ def as_agent(terminal: dict) -> dict:
         inbox_title=labels.get("inbox.title"),
         task=labels.get("fleet.task"),
         brief=labels.get("fleet.brief"),
+        parked=labels.get("fleet.parked"),
         model=labels.get("fleet.model"),
         effort=labels.get("fleet.effort"),
         runtime="herdr",

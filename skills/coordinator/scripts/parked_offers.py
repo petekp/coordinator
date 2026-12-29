@@ -1,0 +1,264 @@
+"""
+Offering parked work when delegate slots are free.
+
+A parked item with `wakes: slot` is ready to start. A --domain watcher of a
+domain in the config's parked_offer_domains offers such work to its
+coordinator with one "parked offer" line, and delegate_start.py --parked takes
+the offer up. An offer is made only when all of these hold:
+
+  - no coordinator waits in slot_queue.py's line. One whose terminal is gone,
+    or whose notes are, does not count;
+  - at least two global slots are free, so parked work never takes the last;
+  - the domain is under its max_working_delegates and has no parked delegate
+    with unfinished work: working, blocked, starting, or with tasks running;
+  - fewer than parked_starts_per_day parked delegates started today, in local
+    time, across all domains;
+  - no other offer is open.
+
+An offer is open for 30 minutes. A coordinator joining the line ends it. A
+domain whose offer passes unused gets no other for 4 hours after that. Among
+the domains that qualify, the one offered longest ago, or never, is next.
+
+All watchers share <state_dir>/parked-offers.json, read and written under the
+cap check's lock. While it cannot be read, there is no offer and no parked
+start.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config  # noqa: E402
+import fleet  # noqa: E402
+import parked_items  # noqa: E402
+import slot_queue  # noqa: E402
+import triggers  # noqa: E402
+from background_tasks import is_working  # noqa: E402
+from watch_cache import load_json, save_json_atomic  # noqa: E402
+from watch_lock import watcher_running  # noqa: E402
+
+RECORD = fleet.STATE_DIR / "parked-offers.json"
+OFFER_SECONDS = 30 * 60
+QUIET_SECONDS = 4 * 3600
+CHECK_SECONDS = 60
+FREE_SLOTS_NEEDED = 2
+
+
+def ready(domain: str) -> list:
+    """The domain's Later items that hold `wakes: slot`, as the notes list them."""
+    return [parked for parked in parked_items.read(fleet.domain_files(domain)).items
+            if any(trigger.kind == "slot" for trigger in triggers.wake_lines(parked.item.text).triggers)]
+
+
+def oldest_first(found: list, now: float) -> list:
+    """(item, age in days or None) pairs. An item with no known age comes after those with one."""
+    today = dt.date.fromtimestamp(now)
+    times = {path: parked_items.line_times(path, now) for path in {one.path for one in found}}
+    aged = [(one, parked_items.days_untouched(one, times[one.path], today, now)) for one in found]
+    return sorted(aged, key=lambda pair: -1 if pair[1] is None else pair[1], reverse=True)
+
+
+def is_time(value) -> bool:
+    return type(value) in (int, float)
+
+
+def load() -> dict | None:
+    """The shared record, a new one when there is none yet, or None when it cannot be read."""
+    try:
+        data = json.loads(RECORD.read_text())
+    except FileNotFoundError:
+        return {"domains": {}, "day": "", "starts": 0}
+    except (OSError, ValueError):
+        return None
+    try:
+        offers_hold = all(is_time(one["offered"]) and (one["used"] is None or is_time(one["used"]))
+                          for one in data["domains"].values())
+        counts_hold = isinstance(data["day"], str) and type(data["starts"]) is int and data["starts"] >= 0
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return data if offers_hold and counts_hold else None
+
+
+def day_of(now: float) -> str:
+    return dt.date.fromtimestamp(now).isoformat()
+
+
+def starts_today(record: dict, now: float) -> int:
+    return record["starts"] if record["day"] == day_of(now) else 0
+
+
+def joined_the_line_since(entries: list[dict], since: float) -> bool:
+    return any(entry.get("decision") in slot_queue.JOINS_THE_LINE and entry["at"] >= int(since) for entry in entries)
+
+
+def is_open(offer: dict, entries: list[dict], now: float) -> bool:
+    unused = offer["used"] is None
+    in_time = now - offer["offered"] < OFFER_SECONDS
+    return unused and in_time and not joined_the_line_since(entries, offer["offered"])
+
+
+def is_quiet(record: dict, domain: str, now: float) -> bool:
+    """The domain's last offer passed unused too recently for another."""
+    offer = record["domains"].get(domain)
+    return bool(offer) and offer["used"] is None and now < offer["offered"] + OFFER_SECONDS + QUIET_SECONDS
+
+
+def unfinished(agent: dict) -> bool:
+    return agent.get("status") not in ("idle", "done") or bool(agent.get("still_running"))
+
+
+def why_not(herd: fleet.Fleet, slots: slot_queue.Slots, record: dict, domain: str, now: float,
+            holds: int = 0) -> str | None:
+    """Why the domain may not start parked work now, offer aside, or None when it may. holds is the number of
+    slots this same start already holds."""
+    if any(name in slots.members and herd.coordinator_of(name) for name in slots.waits):
+        return "a coordinator waits for a global slot"
+    free = max(0, slots.free + holds)
+    if free < FREE_SLOTS_NEEDED:
+        return f"parked work needs {FREE_SLOTS_NEEDED} free global slots, and {free} {'is' if free == 1 else 'are'} free"
+    limit = config.effective_config()["parked_starts_per_day"]
+    if starts_today(record, now) >= limit:
+        return f"the daily number of parked starts, {limit}, is reached"
+    delegates = [member["agent"] for member in slots.members.get(domain, [])]
+    working = [agent for agent in delegates if is_working(agent)]
+    if len(working) >= config.effective_config(domain)["max_working_delegates"]:
+        return f"{domain} is at its own limit"
+    last_start = (record["domains"].get(domain) or {}).get("used")
+    just_started = last_start is not None and now - last_start < slot_queue.HOLD_SECONDS
+    if just_started or any(agent.get("parked") and unfinished(agent) for agent in delegates):
+        return f"{domain} already runs a parked delegate"
+    return None
+
+
+def use(herd: fleet.Fleet, slots: slot_queue.Slots, entries: list[dict], domain: str, now: float,
+        holds: int) -> str | None:
+    """Take up the domain's open offer and count one start, or return why it may not. The caller holds the lock."""
+    record = load()
+    if record is None:
+        return f"{RECORD} cannot be read; delete it to start a new record"
+    offer = record["domains"].get(domain)
+    if not offer or not is_open(offer, entries, now):
+        ended_by_the_line = bool(offer) and offer["used"] is None and joined_the_line_since(entries, offer["offered"])
+        ending = ": a coordinator joined the slot line, which ended it" if ended_by_the_line else ""
+        return f"{domain} holds no open parked offer{ending}"
+    problem = why_not(herd, slots, record, domain, now, holds)
+    if problem:
+        return problem
+    record.update(day=day_of(now), starts=starts_today(record, now) + 1)
+    offer["used"] = now
+    try:
+        save_json_atomic(RECORD, record)
+    except OSError as error:
+        return f"{RECORD} cannot be written: {error}"
+    return None
+
+
+def give_back(domain: str) -> None:
+    """Reopen the offer a start took up and then failed to use."""
+    try:
+        with slot_queue.log_lock():
+            record = load()
+            offer = record and record["domains"].get(domain)
+            if not offer or offer["used"] is None:
+                return
+            if record["day"] == day_of(offer["used"]):
+                record["starts"] = max(0, record["starts"] - 1)
+            offer["used"] = None
+            offered_since = any(other["offered"] > offer["offered"] for other in record["domains"].values())
+            if offered_since:
+                offer["offered"] = 0
+            save_json_atomic(RECORD, record)
+    except OSError:
+        pass
+
+
+def watcher_can_offer(domain: str) -> bool:
+    """A watcher that makes offers runs on the domain's default state file."""
+    state = fleet.WATCH_DIR / f"{domain}.json"
+    try:
+        running = watcher_running(state)
+    except fleet.CheckError:
+        running = True
+    return bool(running) and bool((load_json(state) or {}).get("offer_wake"))
+
+
+def holds_ready_work(domain: str) -> bool:
+    try:
+        return bool(ready(domain))
+    except (OSError, fleet.CheckError):
+        return False
+
+
+def is_next(domain: str, agents: list[dict], now: float) -> bool:
+    """An offer may be made now, and this domain is the one to get it."""
+    record, entries = load(), slot_queue.read_entries(now)
+    if record is None or is_quiet(record, domain, now) or not holds_ready_work(domain):
+        return False
+    if any(is_open(offer, entries, now) for offer in record["domains"].values()):
+        return False
+    herd = fleet.Fleet(agents=agents)
+    slots = slot_queue.Slots(herd, entries, now)
+    if why_not(herd, slots, record, domain, now):
+        return False
+
+    def turn(name: str) -> tuple:
+        return (record["domains"].get(name) or {}).get("offered", 0), name
+
+    ahead = [name for name in config.effective_config()["parked_offer_domains"] if turn(name) < turn(domain)]
+    return not any(name in herd.backlogs and not is_quiet(record, name, now) and not why_not(herd, slots, record, name, now)
+                   and holds_ready_work(name) and watcher_can_offer(name) for name in ahead)
+
+
+def line(domain: str, found: list, now: float) -> str:
+    next_item = found[0][0]
+    until = time.strftime("%H:%M", time.localtime(now + OFFER_SECONDS))
+    return (f"parked offer · {len(found)} parked item{'s' if len(found) > 1 else ''} ready, next: "
+            f"\"{next_item.title}\" ({next_item.place}) · a slot is free for parked work until {until}: start it with "
+            "delegate_start.py --parked, and put the ready items that touch the same files or screen in one brief · "
+            f"list them: {fleet.SCRIPTS}/parked.py {domain} --ready · if you have a reason not to start it, "
+            "let the offer pass")
+
+
+class OfferWatch:
+    """A --domain watcher's part: due says an offer looks ready to make, and claim() makes it."""
+
+    def __init__(self, domain: str | None):
+        listed = domain in config.effective_config()["parked_offer_domains"]
+        self.domain = domain if listed else None
+        self.due = False
+        self.next_check_at = 0.0
+
+    def poll(self, agents: list[dict] | None) -> None:
+        now = time.time()
+        if not self.domain or agents is None or now < self.next_check_at:
+            return
+        self.next_check_at = now + CHECK_SECONDS
+        try:
+            self.due = is_next(self.domain, agents, now)
+        except Exception:
+            self.due = False
+
+    def claim(self, agents: list[dict] | None) -> list[str]:
+        """Record the offer and return its line to print, or nothing when it may no longer be made."""
+        self.due = False
+        if agents is None:
+            return []
+        try:
+            found = oldest_first(ready(self.domain), time.time())
+            if not found:
+                return []
+            with slot_queue.log_lock():
+                now = time.time()
+                if not is_next(self.domain, agents, now):
+                    return []
+                record = load()
+                record["domains"][self.domain] = {"offered": now, "used": None}
+                save_json_atomic(RECORD, record)
+            return [line(self.domain, found, now)]
+        except Exception:
+            return []

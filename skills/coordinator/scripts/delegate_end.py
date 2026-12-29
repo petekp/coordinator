@@ -223,6 +223,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, allowed: 
         program=agent["program"], brief=existing.get("brief") or agent.get("brief"),
         model=existing.get("model") or agent.get("model") or terminal_labels.get("fleet.model"),
         effort=existing.get("effort") or agent.get("effort") or terminal_labels.get("fleet.effort"),
+        parked=bool(existing.get("parked") or agent.get("parked")),
         cwd=agent["cwd"], repo=slug, branch=branch, ended_at=now.isoformat(),
         quiet_since=since.isoformat() if since else None, terminal_text=terminal_text,
         session_made_by_fleet=terminal_labels.get("fleet.session") == session_id,
