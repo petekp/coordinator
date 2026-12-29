@@ -1,11 +1,12 @@
-// The sidebar's top row without Herdr's logo and name: search and the sidebar toggle.
+// The sidebar's top row without Herdr's logo and name: back, forward, search and the sidebar toggle.
 // The icons are the shipped workspace-chrome mod's.
 // Once a day it reads LAYOUT_VERSION from the layout's main branch. When that is newer, a dot left
 // of search opens a popup with the line to paste to an agent.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, window, shared, setShared, layout, checking, props, openOverlay, closeOverlay } from "herdr";
+import { theme, run, window, shared, setShared, layout, checking, props, openOverlay, closeOverlay, focused, panes, nextCommand } from "herdr";
+import { PlaceHistory } from "./place-history.js";
 
 // One more in each pull request that changes the layout for people who have it installed.
 // Keep "const LAYOUT_VERSION = <n>;" at the start of its line: installs read it there on GitHub,
@@ -17,6 +18,19 @@ const LATEST_URL = "https://raw.githubusercontent.com/petekp/coordinator/main/he
 const LATEST_KEY = "coordinator.latest";
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+
+// In module scope, so it outlives a switch to another layout and back.
+const history = new PlaceHistory();
+
+function goTo(place) {
+  if (!place) return;
+  const isPaneOpen = panes().some((p) => p.pane === place.pane);
+  if (isPaneOpen) run("pane.focus", { pane: place.pane });
+  else run("tab.select", { id: place.tab });
+}
+
+const goBack = () => goTo(history.back(panes(), Date.now()));
+const goForward = () => goTo(history.forward(panes(), Date.now()));
 
 // Shared, so restarts and other windows skip a check made in the last day. A failed check
 // leaves the key alone, so the next hourly tick tries again.
@@ -44,8 +58,13 @@ function find(node, id) {
   return null;
 }
 
+const sidebarWidth = () => find(layout(), "sidebar")?.size?.px ?? Infinity;
+
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
-const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+const narrow = () => sidebarWidth() < 160;
+
+// The width of the macOS window buttons, back, forward, the update dot, search and the toggle.
+const WIDTH_FOR_ALL_BUTTONS = 236;
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 function toggleSidebar() {
@@ -78,21 +97,39 @@ function updateMarker(t) {
 export default class Topbar extends View {
   init(_props, cx) {
     const isPopup = Boolean(props()?.overlay);
-    if (checking() || isPopup || !CHECK_FOR_UPDATES) return;
+    if (checking() || isPopup) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "back") goBack();
+        if (command === "forward") goForward();
+        cx.notify();
+      }
+    });
+    if (!CHECK_FOR_UPDATES) return;
     checkForUpdate();
     cx.timer.every(HOUR_MS, () => checkForUpdate());
   }
-  button(id, label, action) {
+  button(id, label, action, enabled = true) {
     const t = theme();
-    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
+    return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).opacity(enabled ? 1 : 0.4)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .when(enabled, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(action))
+      .child(label);
   }
   render() {
     const t = theme();
     if (props()?.updatePopup) return updatePopup(t);
     const collapsed = narrow();
+    const openPanes = panes();
+    const at = focused();
+    // No pane has the focus while a window over the layout does.
+    if (at?.pane) history.show({ tab: at.tab, pane: at.pane }, openPanes, Date.now());
     return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
+      .on_window_mouse_up("back", goBack).on_window_mouse_up("forward", goForward)
+      .when(sidebarWidth() >= WIDTH_FOR_ALL_BUTTONS, el => el.child(this.button("back", svg("mods/workspace-chrome/chevron-left.svg").size(15), goBack, history.canGoBack(openPanes)))
+        .child(this.button("forward", svg("mods/workspace-chrome/chevron-right.svg").size(15), goForward, history.canGoForward(openPanes))))
       .when(!collapsed, el => el.child(div().flex_1()))
       // On the rail the marker waits until the sidebar is widened.
       .when(!collapsed && isUpdateAvailable(), el => el.child(updateMarker(t)))
