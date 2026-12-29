@@ -248,6 +248,8 @@ another config file. Supports `profiles` and per-domain overrides (`domains`).
 | `notes_dir` | the folder for each domain's notes, `<domain>-notes.md` and `<domain>-later.md`; briefs for domains without a repo go in its `briefs/`. `backlog_dir` is its older name | `~/.config/coordinator/backlogs` |
 | `state_dir` | ended delegates, the cap check's log, the global slot order, the watcher's state and the snapshot of live terminals that fleet scripts share | `~/.local/state/coordinator` |
 | `new_prs` | `all` or `none`. With `none`, the fleet watcher prints no line for pull requests that other accounts open and does not ask GitHub for them; `issue` lines are unchanged. Often set under `domains.<domain>` | `all` |
+| `parked_offer_domains` | domains whose coordinator is offered its `wakes: slot` items when at least two global slots are free and no coordinator waits | none |
+| `parked_starts_per_day` | most parked delegates that start in one calendar day, across all domains. A domain is offered no more while one runs | 3 |
 | `keep_running` | domains whose delegates are never ended for being quiet | none |
 | `delegate_claude_args` | extra Claude Code arguments for every delegate, such as `["--autocompact", "300000"]` | none |
 | `delegate_env` | environment variables set for every delegate | `{}` |

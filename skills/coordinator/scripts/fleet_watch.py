@@ -28,6 +28,7 @@ import fleet  # noqa: E402
 import notes_files  # noqa: E402
 from due_steps import due_lines  # noqa: E402
 from mac_clock import MacClock  # noqa: E402
+from parked_offers import OfferWatch  # noqa: E402
 from slot_watch import SlotWatch  # noqa: E402
 from trigger_watch import TriggerWatch  # noqa: E402
 from update_check import update_line  # noqa: E402
@@ -172,6 +173,7 @@ def main():
         print(f"no fleet · {fleet.FLEET_NOT_SHOWN}", flush=True)
         if not (args.domain or args.pr):
             return 2
+    offers = OfferWatch(args.domain if fleet_shown else None)
     event_stream = HcEventStream(domain=args.domain if (args.domain and not args.agent) else None, enabled=fleet_shown)
 
     def handle_sigterm(signum, frame):
@@ -215,7 +217,7 @@ def main():
                           "last_wake_at": last_wake_at, "clock": clock.reading(), "watched_agents": watched_names(),
                           "due_fired": due_fired, "later_reviewed": later_reviewed, **github.saved_fields(), **quiet.saved_fields(),
                           **parked.saved_fields(),
-                          "slot_wake": bool(args.domain) and fleet_shown}, force=force)
+                          "slot_wake": bool(args.domain) and fleet_shown, "offer_wake": bool(offers.domain)}, force=force)
 
     def prune():
         prune_state(agents_seen, github.prs_seen, set(watched_names()), set(github.specs()), last_agents,
@@ -300,11 +302,12 @@ def main():
 
             if time.time() >= parked.next_check_at:
                 parked.check(clock)
+            offers.poll(agents)
             save_state(events)
             quiet.poll(last_agents)
 
             now = time.time()
-            if not (events or parked.has_lines()):
+            if not (events or parked.has_lines() or offers.due):
                 first_event_at = None
             elif first_event_at is None:
                 first_event_at = now
@@ -314,11 +317,15 @@ def main():
             events_due = wake_at is not None and now >= wake_at
             if events_due and parked.has_lines():
                 parked.read_again()
-                events_due = bool(events or parked.has_lines())
+                events_due = bool(events or parked.has_lines() or offers.due)
+            offer = []
+            if events_due and offers.due:
+                offer = offers.claim(agents)
+                events_due = bool(events or parked.has_lines() or offer)
             reminder_due = wake_at is None and quiet.due(last_agents, last_wake_at + NON_URGENT_GAP_SECONDS)
             if events_due or reminder_due:
                 event_stream.close()
-                for line in events + parked.lines():
+                for line in events + parked.lines() + offer:
                     print(line, flush=True)
                 parked.printed()
                 for line in quiet.take_line(last_agents):

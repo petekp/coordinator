@@ -128,6 +128,7 @@ def save_assignment(record: dict, state_dir: Path | str | None = None) -> Path:
             "brief": record.get("brief"),
             "model": record.get("model"),
             "effort": record.get("effort"),
+            "parked": bool(record.get("parked")),
             "tab_label": record.get("tab_label"),
             "handle": dict(record["handle"]) if isinstance(record.get("handle"), dict) else {},
             "created_at": created_at or now,
@@ -268,7 +269,7 @@ def overlay_assignments(agents: list[dict], state_dir: Path | str | None = None)
         merged["session"] = record["session"]
         merged["runtime"] = record["runtime"]
         merged["by_record"] = True
-        for field in ("task", "brief", "model", "effort"):
+        for field in ("task", "brief", "model", "effort", "parked"):
             if record.get(field):
                 merged[field] = record[field]
         if record.get("tab_label") and not merged.get("tab_label"):

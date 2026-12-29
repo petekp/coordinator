@@ -57,6 +57,7 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
                     "program": record.get("program") or fleet.CLAUDE,
                     "task": record.get("task") or name,
                     "brief": record.get("brief"),
+                    "parked": record.get("parked"),
                     "model": record.get("model"),
                     "effort": record.get("effort"),
                     "tab_label": record.get("tab_label"),
@@ -111,6 +112,8 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
         labels["fleet.effort"] = saved_effort
     if record.get("brief"):
         labels["fleet.brief"] = record["brief"]
+    if record.get("parked"):
+        labels["fleet.parked"] = "yes"
     started, handle = fleet.start_delegate(
         name, record["cwd"], tab_label, labels,
         config.with_delegate_env(program, env=effective["delegate_env"]), coordinator,
@@ -130,6 +133,7 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
             "program": record.get("program") or fleet.CLAUDE,
             "task": task,
             "brief": record.get("brief"),
+                    "parked": record.get("parked"),
             "model": saved_model,
             "effort": saved_effort,
             "tab_label": tab_label,

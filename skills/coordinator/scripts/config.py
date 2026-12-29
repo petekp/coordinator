@@ -34,6 +34,8 @@ DEFAULTS = {
     "max_working_delegates": 3,
     "max_global_working_delegates": 4,
     "max_asks": 5,
+    "parked_offer_domains": [],
+    "parked_starts_per_day": 3,
     "idle_hours": 24,
     "worktree_template": "<parent>/worktrees/<repo>/<name>",
     "github": "auto",
@@ -63,7 +65,7 @@ DEPRECATED_KEYS = {"pr_limits", "delegate_codex_overrides", "runtime", "inbox_st
 # The deprecated keys a profile or a domain could once set.
 DEPRECATED_OVERRIDE_KEYS = {"runtime", "inbox_store"}
 
-STRING_LIST_KEYS = {"keep_running", "delegate_claude_args", "restore_transcript_command", "user_names", "open_ask_patterns"}
+STRING_LIST_KEYS = {"keep_running", "delegate_claude_args", "restore_transcript_command", "user_names", "open_ask_patterns", "parked_offer_domains"}
 BLOCKED_CLAUDE_FLAGS = ("--session-id", "--resume", "-r", "--continue", "-c", "--name", "-n", "--bg", "--background")
 ENUM_VALUES = {
     "github": {"auto", "on", "off"},
@@ -74,6 +76,7 @@ INT_RANGES = {
     "max_working_delegates": (1, 20),
     "max_global_working_delegates": (1, 50),
     "max_asks": (1, 20),
+    "parked_starts_per_day": (0, None),
     "idle_hours": (1, 720),
     "notes_limit_kb": (1, None),
     "done_limit_kb": (1, None),

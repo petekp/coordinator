@@ -51,6 +51,9 @@ starts with "• ", or with "› " or "» " and no option number.
 A --resume start reads no screen: the session redraws its earlier transcript,
 which can quote these screens, and its folder was trusted when it first started.
 
+--parked starts work from the notes' Later section: it takes up the domain's
+open parked offer (parked_offers.py) and is refused without one.
+
 With --resume it starts that existing session again and sends nothing: use it
 for a delegate whose terminal is gone, with the session id from its backlog
 handle. A delegate ended with delegate_end.py comes back with
@@ -92,6 +95,7 @@ import brief_points  # noqa: E402
 import config  # noqa: E402
 import fleet  # noqa: E402
 import live_without_status  # noqa: E402
+import parked_offers  # noqa: E402
 from brief_additions import add_points_request, add_report_section, add_shell_commands_line  # noqa: E402
 from fleet import CheckError  # noqa: E402
 from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
@@ -180,6 +184,7 @@ def main() -> int:
     parser.add_argument("--resume", metavar="SESSION", help="start this existing session again instead of a new one")
     parser.add_argument("--in-main-checkout", action="store_true",
                         help="allow a --cwd inside a repo's main checkout, for a domain that works there on purpose")
+    parser.add_argument("--parked", action="store_true", help="this is parked work, started under a parked offer")
     args = parser.parse_args()
     if not fleet.TERMINAL_NAME.fullmatch(args.name):
         parser.error(f"{args.name!r} is not a terminal name: 1 to 32 of a-z, 0-9, - and _")
@@ -197,6 +202,7 @@ def main() -> int:
         parser.error("for a new delegate pass --brief with --model, or --brief with --agent codex; "
                      "for an existing one pass --resume <session id>")
 
+    offer_taken = False
     try:
         herd = fleet.Fleet()
         domain = assignments.validate_safe_id(herd.own_domain(), "domain")
@@ -227,11 +233,13 @@ def main() -> int:
             raise CheckError(f"terminal {coordinator['address']} has no herdr.space label, so the new tab has no space to open in")
 
         cap_flags = ["--resuming", args.name] if args.resume else ["--starting", args.name]
+        cap_flags += ["--parked"] if args.parked else []
         cap = subprocess.run([sys.executable, str(Path(__file__).with_name("delegate_cap.py")), *cap_flags],
                              capture_output=True, text=True)
         print(cap.stdout + cap.stderr, end="")
         if cap.returncode != 0:
             return cap.returncode
+        offer_taken = args.parked
 
         if brief and add_report_section(brief, coordinator["address"]):
             print(f"The brief lacked report headings, so they were added from brief.md's Report section to {brief}")
@@ -269,6 +277,9 @@ def main() -> int:
                   "fleet.agent": args.agent}
         if starts_codex:
             labels["fleet.session"] = session
+        parked = args.parked or bool(saved.get("parked"))
+        if parked:
+            labels["fleet.parked"] = "yes"
         brief_label = brief or saved.get("brief")
         if brief_label:
             labels["fleet.brief"] = brief_label
@@ -286,6 +297,7 @@ def main() -> int:
             raise CheckError(f"no agent showed in terminal {address} within {fleet.SECONDS_TO_WAIT_FOR_AGENT} "
                              f"seconds. It shows:\n{fleet.terminal_text(address)}\n"
                              f"Remove a finished terminal with `hc rm {address}` before trying again")
+        offer_taken = False
         try:
             assignments.save_assignment({
                 "name": args.name,
@@ -296,6 +308,7 @@ def main() -> int:
                 "program": args.agent,
                 "task": args.task,
                 "brief": brief_label,
+                "parked": parked,
                 "model": chosen_model,
                 "effort": chosen_effort,
                 "tab_label": tab_label,
@@ -309,6 +322,8 @@ def main() -> int:
         if ended_record.exists():
             ended_record.unlink()
     except (CheckError, OSError, KeyError, ValueError, subprocess.TimeoutExpired) as error:
+        if offer_taken:
+            parked_offers.give_back(domain)
         print(f"delegate_start: could not start: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
 
