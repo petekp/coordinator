@@ -178,6 +178,8 @@ class DrawInTurnTest(StandInsTest):
         self.assertEqual(self.draw()[0], 0)
         self.assertTrue(make_icon.is_complete(self.icon))
         self.assertEqual(self.said_to("agy"), "login\n")
+        self.assertIn('permissions.icon.filesystem={":minimal"="read",":workspace_roots"={"."="read"}}', self.said_to("codex"))
+        self.assertIn("--web-search disabled", self.said_to("codex"))
         self.assertFalse(os.path.exists(self.path("generated_images", "t1")))
 
     def test_the_persons_own_pictures_stay_when_codex_names_no_folder_of_its_own(self):

@@ -27,6 +27,9 @@ NAMES = {"agy": "The Antigravity CLI (agy)", "codex": "Codex", "claude": "Claude
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
 AGY_ACTIONS = ("command", "read_file", "write_file", "read_url", "execute_url", "mcp")
 CODEX_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "hooks", "memories")
+# Codex's own read-only sandbox lets its picture viewer open any file. This one lets it open those of the call's folder.
+CODEX_LIMITS = ("-c", 'default_permissions="icon"', "-c", 'permissions.icon.filesystem={":minimal"="read",":workspace_roots"={"."="read"}}',
+                "--web-search", "disabled")
 AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
 CONVERSATION_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 READS_STRANGERS = ("agy", "claude")
@@ -212,7 +215,7 @@ def codex_command(folder, picture, *more):
     attached = ["-i", picture] if picture else []
     disabled = [word for feature in CODEX_FEATURES for word in ("--disable", feature)]
     return [find("codex"), "exec", *attached, "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
-            "-s", "read-only", "-C", folder, *disabled, *more, "-"]
+            *CODEX_LIMITS, "-C", folder, *disabled, *more, "-"]
 
 
 def ask_codex(instructions, material, folder, picture, seconds):
