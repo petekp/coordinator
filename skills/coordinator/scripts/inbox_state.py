@@ -14,6 +14,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 
 from claude_transcripts import SESSION_FILES
@@ -26,6 +28,8 @@ FINDING = "finding"
 # The other kinds in asks are open in the agent's own app, and are read from its terminal.
 SAVED_ASKS = ("question", "task")
 LIVE_KINDS = ("ask", "dialog", "stopped")
+# A session file's procStart on macOS, as `ps` writes a start time in UTC. Another form is not compared.
+PROCESS_START = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ \d\d:\d\d:\d\d \d{4}")
 
 
 def read_json(path: Path):
@@ -85,27 +89,52 @@ def is_running(pid) -> bool:
     return True
 
 
+def process_starts(pids: list[int]) -> dict[int, list[str]]:
+    """When each of these processes started, in UTC, as the words `ps` writes. Empty when `ps` cannot say."""
+    if not pids:
+        return {}
+    try:
+        listed = subprocess.run(["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, pids))], capture_output=True,
+                                text=True, timeout=5, env={**os.environ, "TZ": "UTC", "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    rows = [line.split() for line in listed.stdout.splitlines()]
+    return {int(row[0]): row[1:] for row in rows if row and row[0].isdigit()}
+
+
+def has_reused_pid(saved: dict, starts: dict[int, list[str]]) -> bool:
+    """Whether the process that now has the session file's pid started at another time than the one that wrote it."""
+    recorded = str(saved.get("procStart"))
+    now = starts.get(saved["pid"])
+    return bool(PROCESS_START.fullmatch(recorded)) and now is not None and now != recorded.split()
+
+
 def running_sessions() -> dict[str, float]:
     """When the earliest running Claude Code process of each session started, in seconds since 1970."""
+    files = [as_dict(read_json(path)) for path in SESSION_FILES.glob("*.json")]
+    alive = [saved for saved in files if is_running(saved.get("pid"))]
+    starts = process_starts([saved["pid"] for saved in alive])
     started = {}
-    for path in SESSION_FILES.glob("*.json"):
-        saved = as_dict(read_json(path))
+    for saved in alive:
         at = saved.get("startedAt")
-        if isinstance(at, (int, float)) and is_running(saved.get("pid")):
+        if isinstance(at, (int, float)) and not has_reused_pid(saved, starts):
             session = str(saved.get("sessionId"))
             started[session] = min(at / 1000, started.get(session, float("inf")))
     return started
 
 
-def is_installed() -> bool:
-    """A project's settings or a session's arguments can load Inbox, and Codex and other apps load it from their
-    own places, so its summaries show it too. One of Claude Code's can be left from before Inbox was turned off,
-    so it counts only when a running process has written it."""
-    if inbox_plugins():
-        return True
+def current_summaries() -> list[dict]:
+    """The summaries that show Inbox is loaded now. One of Claude Code's can be left from before Inbox was turned
+    off, so it counts only when a running process has written it."""
     started = running_sessions()
-    return any(client_of(summary) != CLAUDE_CODE_CLIENT or written >= started.get(session_id(summary), float("inf"))
-               for written, summary in dated_summaries())
+    return [summary for written, summary in dated_summaries()
+            if client_of(summary) != CLAUDE_CODE_CLIENT or written >= started.get(session_id(summary), float("inf"))]
+
+
+def is_installed() -> bool:
+    """Whether anything on this computer has Inbox. A project's settings or a session's arguments can load it, and
+    Codex and other apps load it from their own places, so its summaries show it too."""
+    return bool(inbox_plugins()) or bool(current_summaries())
 
 
 def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
@@ -118,9 +147,16 @@ def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
     return bool(inbox_plugins())
 
 
-def holds_the_asks(inbox_setting: str) -> bool:
-    """Inbox is installed and the config's inbox setting leaves it on, so it, not the notes, holds the asks."""
-    return inbox_setting != "off" and is_installed()
+def holds_the_asks(inbox_setting: str, coordinators: list[dict]) -> bool:
+    """Whether Inbox, not the notes, holds a domain's asks: the config's inbox setting leaves it on, and either the
+    user's Claude Code loads it or each of the domain's running coordinators has a summary Coordinator reads."""
+    if inbox_setting == "off":
+        return False
+    if inbox_plugins():
+        return True
+    summaries = {session_id(summary): summary for summary in current_summaries()
+                 if summary.get("format") == SUMMARY_FORMAT}
+    return bool(coordinators) and all(summary_of(agent, summaries) is not None for agent in coordinators)
 
 
 def dated_summaries() -> list[tuple[float, dict]]:

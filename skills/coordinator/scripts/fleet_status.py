@@ -156,7 +156,7 @@ def collect(args: argparse.Namespace, quick: bool = False) -> dict:
         return asks
 
     asks = asks_of(coordinator, "coordinator") if coordinator else []
-    if not_shown or not inbox_state.holds_the_asks(effective["inbox"]):
+    if not_shown or not inbox_state.holds_the_asks(effective["inbox"], [coordinator] if coordinator else []):
         asks += notes_asks(domain)
     findings: list[dict] = []
     inbox_not_known: list[str] = []

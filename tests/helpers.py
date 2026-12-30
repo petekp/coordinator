@@ -100,6 +100,11 @@ class Sandbox:
                                     "findings": [], "handedOff": [], **fields}))
         return path
 
+    def write_running_session(self, session: str, pid: int) -> None:
+        path = self.root / ".claude" / "sessions" / f"{pid}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"pid": pid, "sessionId": session, "startedAt": 0}))
+
     def git(self, *args: str) -> None:
         subprocess.run(["git", "-C", str(self.backlog_dir), *args], check=True, capture_output=True)
 

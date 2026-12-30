@@ -231,15 +231,21 @@ class TestLinkCheck(unittest.TestCase):
         ended = subprocess.Popen([sys.executable, "-c", ""])
         ended.wait()
         now = time.time()
-        cases = [("a running session", os.getpid(), now - 60, "works"),
-                 ("a summary left from before the session started", os.getpid(), now + 60, "not installed"),
-                 ("a session whose process ended", ended.pid, now - 60, "not installed")]
+        listed = subprocess.run(["ps", "-o", "lstart=", "-p", str(os.getpid())], capture_output=True, text=True,
+                                env={**os.environ, "TZ": "UTC", "LC_ALL": "C"})
+        own_start = listed.stdout.strip()
+        cases = [("a running session", os.getpid(), now - 60, own_start, "works"),
+                 ("a summary left from before the session started", os.getpid(), now + 60, own_start, "not installed"),
+                 ("a session whose process ended", ended.pid, now - 60, own_start, "not installed"),
+                 ("another process with the session's pid", os.getpid(), now - 60, "Thu Jan  1 00:00:00 1970",
+                  "not installed")]
         self.install_tools()
         (self.home / ".claude" / "plugins" / "installed_plugins.json").unlink()
-        for name, pid, started, state in cases:
+        for name, pid, started, process_start, state in cases:
             with self.subTest(name):
                 self.write_json(f".claude/sessions/{pid}.json",
-                                {"pid": pid, "sessionId": "s1", "startedAt": int(started * 1000)})
+                                {"pid": pid, "sessionId": "s1", "startedAt": int(started * 1000),
+                                 "procStart": process_start})
                 link = self.check()[1]["coordinator", "inbox", "saved questions and tasks"]
                 self.assertEqual(link["state"], state, link)
                 (self.home / ".claude" / "sessions" / f"{pid}.json").unlink()

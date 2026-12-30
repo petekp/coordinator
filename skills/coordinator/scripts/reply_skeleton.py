@@ -135,8 +135,8 @@ def display_name(coordinators: list[dict], domain: str) -> str:
     return domain
 
 
-def inbox_holds_asks(domain: str) -> bool:
-    return inbox_state.holds_the_asks(config.effective_config(domain)["inbox"])
+def inbox_holds_asks(domain: str, coordinators: list[dict]) -> bool:
+    return inbox_state.holds_the_asks(config.effective_config(domain)["inbox"], coordinators)
 
 
 def notes_open_section(domain: str) -> str:
@@ -207,7 +207,7 @@ def collect(args: argparse.Namespace) -> dict:
     summaries = inbox_state.summaries_by_session() if config.effective_config(portfolio)["inbox"] != "off" else {}
 
     needs_you = asks_of(meta, summaries)
-    if not needs_you and not inbox_holds_asks(portfolio):
+    if not needs_you and not inbox_holds_asks(portfolio, [meta]):
         needs_you = [shortened(ask) for ask in backlog.open_asks(open_items)]
     names = {domain: display_name(coordinators.get(domain, []), domain) for domain in domains}
     shared = {name for name in names.values() if list(names.values()).count(name) > 1}
@@ -221,7 +221,7 @@ def collect(args: argparse.Namespace) -> dict:
             delegates = []
         agents = [*own, *delegates]
         asks = [ask for agent in agents for ask in asks_of(agent, summaries)]
-        if agents and not asks and not inbox_holds_asks(domain):
+        if agents and not asks and not inbox_holds_asks(domain, own):
             asks = [shortened(ask) for ask in backlog.open_asks(notes_open_section(domain))]
         if len(own) > 1:
             needs_you.append(f"{names[domain]}: {len(own)} coordinators run this domain, {', '.join(a['address'] for a in own)}.")
