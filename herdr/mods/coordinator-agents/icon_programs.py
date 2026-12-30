@@ -30,6 +30,8 @@ CODEX_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use"
 # Codex's own read-only sandbox lets its picture viewer open any file. This one lets it open those of the call's folder.
 CODEX_LIMITS = ("-c", 'default_permissions="icon"', "-c", 'permissions.icon.filesystem={":minimal"="read",":workspace_roots"={"."="read"}}',
                 "--web-search", "disabled")
+# A shared agy server, which a person can turn on, would run the call outside the process that is started and stopped here.
+AGY_ALONE = "--no-server"
 AGY_CONVERSATIONS = "~/.gemini/antigravity-cli/brain"
 CONVERSATION_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 READS_STRANGERS = ("agy", "claude")
@@ -200,7 +202,7 @@ def ask_agy(instructions, material, folder, picture, seconds):
     agent = agy_agent(folder, "icon-writer", instructions)
     if picture:
         material += "\n\nThe attached picture is not shown to you. The artist who draws the icon does see it."
-    printed = run([agy, *agent, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
+    printed = run([agy, AGY_ALONE, *agent, "--model", "gemini-4-neon-medium", "--print-timeout", f"{seconds}s",
                    "--output-format", "stream-json", "--disable-slash-commands", "--settings", agy_settings(),
                    "-p", material], folder, seconds)
     has_conversation = forget_conversation(agy, printed, folder)

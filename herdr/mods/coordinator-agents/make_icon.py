@@ -23,7 +23,7 @@ import uuid
 import zlib
 
 import icon_svg
-from icon_programs import (AGY_CONVERSATIONS, NAMES, IconError, agy_agent, agy_result, agy_settings, allow_pictures, ask,
+from icon_programs import (AGY_ALONE, AGY_CONVERSATIONS, NAMES, IconError, agy_agent, agy_result, agy_settings, allow_pictures, ask,
                            draw_with_codex, end_of, find_agy, forget_conversation, run, sips, without_mentions)
 
 SIZE = 160
@@ -78,7 +78,7 @@ def ask_agy(subject, folder, logo, seconds=SECONDS_PER_TRY):
     agy = find_agy()
     allow_pictures(folder, [logo] if logo else [])
     agent = agy_agent(folder, "icon-artist", "You draw one icon with generate_image.", ["generate_image"])
-    command = [agy, *agent, "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
+    command = [agy, AGY_ALONE, *agent, "--model", "gemini-4-neon-low", "--settings", agy_settings(), "--print-timeout", f"{seconds}s",
                "--output-format", "stream-json", "-p", request(subject, name, logo)]
 
     def finished_image():
