@@ -10,7 +10,7 @@ import unittest
 from tests.helpers import COORD_SCRIPTS, Sandbox, make_terminal
 
 HOOK = COORD_SCRIPTS / "codex_session_hook.py"
-ENV = {"HC_TERMINAL_ID": "t1", "HOME": "/nonexistent"}
+ENV = {"HC_TERMINAL_ID": "t1"}
 
 
 def listed(*terminals: tuple[str, str, str]) -> str:

@@ -117,7 +117,7 @@ otherwise add it to the notes of the domain that owns it, marked
 Before you record any question or task, run
 `scripts/fleet_status.py --after-compaction <domain>` for each child. It
 lists the text of every question and task that child's coordinator and
-delegates hold. Without the inbox mod it prints no ask text. Then read the
+delegates hold. Without the inbox mod it prints the asks in the child's notes. Then read the
 child's "Ask:" lines in its notes' Open section with
 `scripts/fleet_status.py --resume <domain>`, which prints the child's notes.
 A child already holds the ask when one of its items is the same decision or
