@@ -268,7 +268,7 @@ class TestConfigAndIntegrationsRegressions(unittest.TestCase):
         eff_demo = config.effective_config("demo", base=config.load_config(self.sb.config_path), config_path=self.sb.config_path)
         calls = []
         with mock.patch.object(config, "CONFIG", config.load_config(self.sb.config_path)), \
-             mock.patch.object(inbox_panel.inbox_state, "is_installed", return_value=True), \
+             mock.patch.object(inbox_panel.inbox_state, "is_installed_for_new_sessions", return_value=True), \
              mock.patch.object(inbox_panel.fleet, "terminal_or_none", return_value={"labels": {}}), \
              mock.patch.object(inbox_panel, "run", side_effect=lambda cmd: calls.append(cmd) or json.dumps(
                  {"spaces": [{"tabs": [{"terminals": [{"terminal": "t1", "pane": "p1"}]}]}]} if cmd[:2] == ["herdr-app", "ls"] else {"pane": "p2"}

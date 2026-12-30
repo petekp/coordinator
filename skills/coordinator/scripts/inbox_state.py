@@ -14,8 +14,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-import re
-import subprocess
 from pathlib import Path
 
 from claude_transcripts import SESSION_FILES
@@ -28,8 +26,6 @@ FINDING = "finding"
 # The other kinds in asks are open in the agent's own app, and are read from its terminal.
 SAVED_ASKS = ("question", "task")
 LIVE_KINDS = ("ask", "dialog", "stopped")
-# A session file's procStart on macOS, as `ps` writes a start time in UTC. Another form is not compared.
-PROCESS_START = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ \d\d:\d\d:\d\d \d{4}")
 
 
 def read_json(path: Path):
@@ -89,35 +85,13 @@ def is_running(pid) -> bool:
     return True
 
 
-def process_starts(pids: list[int]) -> dict[int, list[str]]:
-    """When each of these processes started, in UTC, as the words `ps` writes. Empty when `ps` cannot say."""
-    if not pids:
-        return {}
-    try:
-        listed = subprocess.run(["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, pids))], capture_output=True,
-                                text=True, timeout=5, env={**os.environ, "TZ": "UTC", "LC_ALL": "C"})
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    rows = [line.split() for line in listed.stdout.splitlines()]
-    return {int(row[0]): row[1:] for row in rows if row and row[0].isdigit()}
-
-
-def has_reused_pid(saved: dict, starts: dict[int, list[str]]) -> bool:
-    """Whether the process that now has the session file's pid started at another time than the one that wrote it."""
-    recorded = str(saved.get("procStart"))
-    now = starts.get(saved["pid"])
-    return bool(PROCESS_START.fullmatch(recorded)) and now is not None and now != recorded.split()
-
-
 def running_sessions() -> dict[str, float]:
     """When the earliest running Claude Code process of each session started, in seconds since 1970."""
-    files = [as_dict(read_json(path)) for path in SESSION_FILES.glob("*.json")]
-    alive = [saved for saved in files if is_running(saved.get("pid"))]
-    starts = process_starts([saved["pid"] for saved in alive])
     started = {}
-    for saved in alive:
+    for path in SESSION_FILES.glob("*.json"):
+        saved = as_dict(read_json(path))
         at = saved.get("startedAt")
-        if isinstance(at, (int, float)) and not has_reused_pid(saved, starts):
+        if isinstance(at, (int, float)) and is_running(saved.get("pid")):
             session = str(saved.get("sessionId"))
             started[session] = min(at / 1000, started.get(session, float("inf")))
     return started
@@ -145,6 +119,12 @@ def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
     if agent.get("program") == CODEX:
         return any(client_of(summary) == CODEX_CLIENT for summary in summaries.values())
     return bool(inbox_plugins())
+
+
+def is_installed_for_new_sessions() -> bool:
+    """Whether the user's Claude Code loads Inbox, or another app shows it by its summaries. A running Claude Code
+    session can have it from its project or arguments, which says nothing about another session."""
+    return bool(inbox_plugins()) or any(client_of(summary) != CLAUDE_CODE_CLIENT for summary in read_summaries())
 
 
 def holds_the_asks(inbox_setting: str, coordinators: list[dict]) -> bool:

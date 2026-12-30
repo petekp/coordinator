@@ -260,6 +260,21 @@ print(watch_issues.opened_lines({{"org/app"}}, seen, now, lambda slug, cutoff: (
         self.assert_ended("--relayed")
         self.assertEqual([(ask["ask"], ask["count"]) for ask in self.status(self.coordinator)["asks"]], [("Merge it?", 2)])
 
+    def test_a_running_sessions_own_inbox_opens_no_pane_beside_another_terminal(self):
+        calls = self.sb.root / "panel.log"
+        self.sb.write_stub("hc", "echo '{}'\n")
+        self.sb.write_stub("herdr-app", f'echo "$*" >> "{calls}"\n'
+                           'echo \'{"pane":"p2","spaces":[{"tabs":[{"terminals":[{"terminal":"t1","pane":"p1"}]}]}]}\'\n')
+        code = "import inbox_panel; inbox_panel.open_inbox_panel('t1', split_inbox=True, inbox_mode='on')"
+        self.sb.write_running_session("unrelated", os.getpid())
+        self.sb.write_summary("unrelated")
+        for installed, opens in ((False, False), (True, True)):
+            if installed:
+                self.sb.install_inbox()
+            done = self.sb.run_python(code)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual("pane.split" in (calls.read_text() if calls.exists() else ""), opens, done.stdout)
+
     def test_a_config_that_still_names_inbox_store_loads_and_the_check_says_so_once(self):
         config = json.loads(self.sb.config_path.read_text())
         self.sb.config_path.write_text(json.dumps(dict(
