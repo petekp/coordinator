@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-const NAMES = ["appHome", "checking", "exec", "notify", "openOverlay", "pickFiles", "readTextFile", "setShared", "shared", "watchFolder", "writeTextFile"];
+const NAMES = ["appHome", "checking", "exec", "home", "knownAgents", "notify", "openOverlay", "pickFiles", "readTextFile", "setShared", "shared", "watchFolder", "writeTextFile"];
 const stub = `data:text/javascript,${encodeURIComponent(NAMES.map((n) => `export const ${n} = (...args) => globalThis.app.${n}(...args);`).join("\n"))}`;
 registerHooks({ resolve: (name, context, next) => (name === "herdr" ? { url: stub, shortCircuit: true } : next(name, context)) });
 const { IconJobs, askForLogo, askToDraw, askToRemove, iconOf, isDrawing } = await import("../herdr/mods/coordinator-agents/project-icons.js");

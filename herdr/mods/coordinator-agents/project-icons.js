@@ -5,11 +5,14 @@
 // stops when the menu closes.
 
 import { appHome, checking, exec, notify, openOverlay, pickFiles, readTextFile, setShared, shared, watchFolder, writeTextFile } from "herdr";
+import { describeProject } from "./describe-project.js";
+import { findIconDrawers, scriptNames } from "./icon-programs.js";
 
 const FOLDER = "project-icons";
 // By Space: `{ picture, subject, logo }`, the file's name in the folder and what it was drawn from.
 const ICONS = "space.icons";
-// By Space: a drawing or a removal that the list has yet to finish.
+// By Space: a drawing or a removal that the list has yet to finish. A new project's drawing has `about` in place of a
+// `subject` until it is described, and tells nobody when it fails.
 const REQUESTS = "space.icon-requests";
 // The icon menu to open again once a logo is picked for it.
 const PICKING = "space.icon-picking";
@@ -30,7 +33,10 @@ export const isDrawing = (spaceId) => (shared(REQUESTS) ?? {})[spaceId]?.kind ==
 
 const request = (spaceId, wanted) => setShared(REQUESTS, { ...shared(REQUESTS), [spaceId]: wanted });
 // The picture is named here, so a drawing that starts again after a restart makes the same file.
-export const askToDraw = (spaceId, { subject, logo }) => request(spaceId, { kind: "draw", subject, logo, picture: `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png` });
+const pictureFor = (spaceId) => `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png`;
+export const askToDraw = (spaceId, { subject, logo, programs }) => request(spaceId, { kind: "draw", subject, logo, programs, picture: pictureFor(spaceId) });
+export const askForFirstIcon = (spaceId, { name, folder, machine, programs }) =>
+  request(spaceId, { kind: "draw", isQuiet: true, about: { name, folder, machine }, programs, picture: pictureFor(spaceId) });
 export const askToRemove = (spaceId) => request(spaceId, { kind: "remove" });
 export const askForLogo = (menu) => setShared(PICKING, menu);
 
@@ -101,26 +107,43 @@ export class IconJobs {
     }
   }
 
-  async report(work) {
+  async report(work, isQuiet = false) {
     try {
       await work;
     } catch (e) {
-      notify({ title: "The icon didn't change", body: String(e.message ?? e), level: "error" });
+      if (isQuiet) log(e);
+      else notify({ title: "The icon didn't change", body: String(e.message ?? e), level: "error" });
     }
   }
 
   async answer(spaceId, wanted) {
     this.busy.add(spaceId);
-    await this.report(wanted.kind === "draw" ? this.draw(spaceId, wanted) : this.save(({ [spaceId]: _removed, ...rest }) => rest));
+    let current = wanted;
+    const describe = async () => { current = await this.describe(spaceId, wanted); };
+    if (wanted.about) await this.report(describe(), true);
+    if (current.subject) await this.report(this.draw(spaceId, current), current.isQuiet);
+    if (current.kind === "remove") await this.report(this.save(({ [spaceId]: _removed, ...rest }) => rest));
     this.busy.delete(spaceId);
-    settle(spaceId, wanted);
+    settle(spaceId, current);
   }
 
-  async draw(spaceId, { subject, logo, picture }) {
+  // Keeps the description in the request, so a restart goes on from the drawing. A request made meanwhile stays.
+  async describe(spaceId, wanted) {
+    const described = await describeProject(wanted.about, wanted.programs);
+    const isReplaced = !isSame(shared(REQUESTS)?.[spaceId], wanted);
+    if (!described || isReplaced) return wanted;
+    const { about: _about, ...rest } = wanted;
+    const next = { ...rest, ...described };
+    request(spaceId, next);
+    return next;
+  }
+
+  async draw(spaceId, { subject, logo, programs = [], picture }) {
     parse(await readTextFile(file()));
     const isDrawn = (await picturesInFolder()).has(picture);
     if (!isDrawn) {
-      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
+      const usable = programs.length ? programs : scriptNames(await findIconDrawers());
+      const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, `--with=${usable.join(",")}`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
       const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });
       if (code !== 0) throw new Error(stderr.trim() || "The script gave no reason.");
     }

@@ -10,6 +10,9 @@ export const FIELD_HEIGHT = 39;
 export const RULE_HEIGHT = 9;
 // One line of color swatches and the space below it.
 export const SWATCH_HEIGHT = 32;
+// Each line of a note, and the space around the note.
+export const NOTE_LINE_HEIGHT = 15;
+export const NOTE_PADDING = 9;
 // The menu's padding and its border.
 export const FRAME_HEIGHT = 12;
 
@@ -18,6 +21,8 @@ export const closeMenu = () => closeOverlay(props().overlay);
 export const menuFrame = (t, children) => v_flex().w_full().p(5).bg(t.popover).text_size(12.8).text_color(t.foreground).children(children);
 
 export const heading = (t, text) => div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).truncate().child(text);
+
+export const note = (t, text) => div().px(8).pt(1).pb(8).flex_none().text_size(11).line_height(`${NOTE_LINE_HEIGHT}px`).text_color(t.dim).child(text);
 
 export const rule = (t) => div().mx(3).my(4).h(1).bg(t.border);
 

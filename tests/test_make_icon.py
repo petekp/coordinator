@@ -1,6 +1,6 @@
-import importlib.util
 import io
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -9,11 +9,20 @@ import zlib
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, "..", "herdr", "mods", "coordinator-agents", "make_icon.py")
-spec = importlib.util.spec_from_file_location("make_icon", SCRIPT)
-make_icon = importlib.util.module_from_spec(spec)
-with mock.patch.object(sys, "dont_write_bytecode", True):
-    spec.loader.exec_module(make_icon)
+MOD = os.path.join(HERE, "..", "herdr", "mods", "coordinator-agents")
+with mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.object(sys, "path", [MOD, *sys.path]):
+    import icon_programs
+    import make_icon
+
+
+def setUpModule():
+    empty = tempfile.mkdtemp()
+    unittest.addModuleCleanup(shutil.rmtree, empty)
+    only_stand_ins = (mock.patch.dict(os.environ, {"PATH": empty, "HOME": empty, "CODEX_HOME": empty}), mock.patch.object(icon_programs, "INSTALL_FOLDERS", ()))
+    for patch in only_stand_ins:
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
+
 
 GREEN, MAGENTA, CORAL, MINT = (0, 254, 0), (254, 0, 254), (242, 105, 92), (102, 205, 170)
 
@@ -56,7 +65,7 @@ class CutOutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "a.png")
             make_icon.write_png(path, [[(*CORAL, 255), (*MINT, 0)]])
-            self.assertEqual(make_icon.read_png(path), (2, 1, [[CORAL, MINT]]))
+            self.assertEqual(make_icon.read_png(path), [[(*CORAL, 255), (*MINT, 0)]])
 
 
 def filtered_png(rows):
@@ -84,54 +93,57 @@ class ReadPngTest(unittest.TestCase):
             path = os.path.join(folder, "a.png")
             with open(path, "wb") as f:
                 f.write(filtered_png(rows))
-            self.assertEqual(make_icon.read_png(path), (9, 10, rows))
+            self.assertEqual(make_icon.read_png(path), rows)
 
 
 class AskAgyTest(unittest.TestCase):
     def test_agy_is_stopped_once_its_picture_is_saved(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as out:
             image = os.path.join(folder, "a.png")
             make_icon.write_png(image, [[(*CORAL, 255)]])
             agy = os.path.join(folder, "agy")
             with open(agy, "w") as f:
-                f.write(f'#!/bin/sh\necho $$ > "{folder}/pid"\nexec sleep 60\n')
+                f.write(f'#!/bin/sh\n[ "$1" = login ] && exit 0\necho $$ > "{folder}/pid"\nexec /bin/sleep 60\n')
             os.chmod(agy, 0o755)
             pid_file = os.path.join(folder, "pid")
 
             def saved(_name):
                 return image if os.path.exists(pid_file) and os.path.getsize(pid_file) else None
-            with mock.patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}), \
+            with mock.patch.dict(os.environ, {"PATH": folder}), \
                     mock.patch.object(make_icon, "saved_image", side_effect=saved):
-                self.assertEqual(make_icon.ask_agy("a kite", folder, None), (image, ""))
+                drawn, _ = make_icon.ask_agy("a kite", out, None)
+            self.assertEqual(make_icon.read_png(drawn), [[(*CORAL, 255)]])
             with open(pid_file) as f, self.assertRaises(ProcessLookupError):
                 os.kill(int(f.read()), 0)
 
 
 class FindAgyTest(unittest.TestCase):
     def test_agy_is_found_in_its_install_folder_when_the_path_lacks_it(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            with mock.patch.object(make_icon, "INSTALL_FOLDERS", (folder,)):
-                with self.assertRaisesRegex(make_icon.IconError, "not installed"):
-                    make_icon.find_agy()
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(icon_programs, "INSTALL_FOLDERS", (folder,)):
+                with self.assertRaisesRegex(icon_programs.IconError, "not installed"):
+                    icon_programs.find("agy")
                 agy = os.path.join(folder, "agy")
                 with open(agy, "w") as f:
                     f.write("#!/bin/sh\n")
                 os.chmod(agy, 0o755)
-                self.assertEqual(make_icon.find_agy(), agy)
+                self.assertEqual(icon_programs.find("agy"), agy)
 
 
 class DrawTest(unittest.TestCase):
     def draw(self, answers):
         with mock.patch.object(make_icon, "ask_agy", side_effect=answers) as asked, \
-                mock.patch.object(make_icon, "make_icon", side_effect=lambda image, out, folder: self.finish(image)), \
+                mock.patch.object(make_icon, "pixels", side_effect=lambda image, folder: image), \
+                mock.patch.object(make_icon, "cut_out", side_effect=self.cut_out), \
+                mock.patch.object(make_icon, "save_icon"), \
                 mock.patch.object(make_icon.time, "sleep"):
             try:
-                make_icon.draw("a kite", "out.png", "folder")
+                make_icon.draw(["agy"], "a kite", "out.png", "folder")
                 return asked.call_count, None
             except make_icon.IconError as e:
                 return asked.call_count, str(e)
 
-    def finish(self, image):
+    def cut_out(self, image):
         if image == "no-background":
             raise make_icon.UnusableImage("no background")
 

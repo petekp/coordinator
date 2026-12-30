@@ -169,6 +169,16 @@ Paste it into an agent on the computer you copied it on: the address works only
 there. The agent can run outside Herdr, as Antigravity does. It can't be
 messaged back, so it reads the answer from the session's screen.
 
+### Icons for new projects
+
+The New project menu can draw an icon for the project. The first of these
+that works draws it: Nano Banana through `agy`, Codex's image tool, or an SVG
+that Claude Code, Codex or `agy` writes. This needs macOS.
+
+The menu says which companies get the project's name, README and logo. Codex
+gets no README. Uncheck "Draw an icon" to send nothing. To change an icon,
+right-click the project and choose "Icon…".
+
 ### Show your machines under the projects list
 
 The `coordinator-agents` mod can also draw the sidebar as a list of

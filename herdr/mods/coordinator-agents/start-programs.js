@@ -17,12 +17,14 @@ export async function programsOn(machine) {
 
 export const knownProgramsOn = (machine) => byMachine.get(machine) ?? [];
 
-async function homeOn(machine) {
+export async function homeOn(machine) {
   if (!machine) return home();
   const { code, stdout } = await exec("printenv", ["HOME"], { on: machine, timeout: HOME_CHECK_MS });
   if (code !== 0 || !stdout.trim()) throw new Error(`Couldn't find the home folder on ${machine}.`);
   return stdout.trim();
 }
+
+export const withoutEndSlash = (path) => path.replace(/(?<=.)\/+$/, "");
 
 // "~" and "~/Code" name folders in the machine's own home.
 export async function folderOn(machine, typed) {

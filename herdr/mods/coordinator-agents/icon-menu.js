@@ -1,13 +1,13 @@
 // The menu that gives a project its own icon: what the icon shows, and a logo for it to follow.
 
 import { InputState } from "gpui-base";
-import { div } from "gpui-kit";
 import { openOverlay } from "herdr";
-import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, rule } from "./menu-parts.js";
+import { findIconDrawers, iconDrawers, readersOf, scriptNames } from "./icon-programs.js";
+import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, NOTE_LINE_HEIGHT, NOTE_PADDING, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, note, rule } from "./menu-parts.js";
 import { askForLogo, askToDraw, askToRemove, iconOf } from "./project-icons.js";
 
 const WIDTH = 280;
-const NOTE_HEIGHT = 24;
+const NOTE_HEIGHT = 2 * NOTE_LINE_HEIGHT + NOTE_PADDING;
 
 const popup = (menu) => ({
   mod: "coordinator-agents", kind: "popup", at: "pointer", width: WIDTH,
@@ -17,7 +17,7 @@ const popup = (menu) => ({
 
 export function openIconMenu({ space, name }) {
   const now = iconOf(space);
-  openOverlay(popup({ kind: "icon", space, name, subject: now?.subject ?? "", logo: now?.logo ?? null, hasIcon: Boolean(now) }));
+  openOverlay(popup({ kind: "icon", space, name, subject: now?.subject ?? "", logo: now?.logo ?? null, drawers: iconDrawers(), hasIcon: Boolean(now) }));
 }
 
 const fileName = (path) => path.split("/").pop();
@@ -28,12 +28,18 @@ export class IconMenu {
     this.subject = InputState.new({ value: menu.subject, placeholder: "What it shows, such as a red kite" });
     this.subject.focus();
     cx.timer.after(600, () => this.subject.focus());
+    cx.spawn(async (cx) => {
+      const found = await findIconDrawers();
+      if (!found.length) return;
+      this.menu = { ...this.menu, drawers: found };
+      cx.notify();
+    });
   }
 
   draw() {
     const subject = this.subject.value().trim();
     if (!subject) return;
-    askToDraw(this.menu.space, { subject, logo: this.menu.logo });
+    askToDraw(this.menu.space, { subject, logo: this.menu.logo, programs: scriptNames(this.menu.drawers) });
     closeMenu();
   }
 
@@ -49,13 +55,13 @@ export class IconMenu {
   }
 
   render(t) {
-    const { name, logo, hasIcon } = this.menu;
+    const { name, logo, drawers, hasIcon } = this.menu;
     return menuFrame(t, [
       heading(t, `Icon for ${name}`),
       field(t, this.subject),
       item(t, { id: "icon-logo", icon: menuIcon(t, "file-text"), label: logo ? `Follows ${fileName(logo)}` : "Follow a logo…", isChosen: Boolean(logo), click: () => this.pickLogo() }),
       item(t, { id: "icon-draw", icon: menuIcon(t, "check"), label: hasIcon ? "Draw it again" : "Draw it", click: () => this.draw() }),
-      div().px(8).pt(3).h(NOTE_HEIGHT).text_size(11).text_color(t.dim).truncate().child("Sent to Google through agy. About 40 seconds."),
+      note(t, drawers.length ? `Sent to ${readersOf(drawers)}. About a minute.` : "Drawing needs agy, Codex or Claude Code on this computer."),
       ...(hasIcon ? [rule(t), item(t, { id: "icon-remove", icon: menuIcon(t, "x"), label: "Remove icon", click: () => this.remove() })] : []),
     ]);
   }
