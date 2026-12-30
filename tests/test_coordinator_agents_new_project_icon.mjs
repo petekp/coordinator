@@ -37,7 +37,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
 const space = (id, name, folder = "/me/Code", machine = null) => ({ id, name, named: true, folder, machine, active: true });
 const kite = { shownName: "Kite", name: "Kite", folder: "/me/Code", machine: null, programs: ["agy", "claude"] };
 
-function start({ files = {}, state = {}, open = [], links = {}, privateFolders = null } = {}) {
+function start({ files = {}, state = {}, open = [], links = {}, missing = [], privateFolders = null } = {}) {
   const app = globalThis.app = {
     text: "{}", pictures: new Set(), state, open, files, scripts: [], notices: [], calls: [],
     appHome: () => "/app",
@@ -56,7 +56,7 @@ function start({ files = {}, state = {}, open = [], links = {}, privateFolders =
       app.calls.push({ command, args, on: options?.on ?? null });
       if (command === "ls") return said([...app.pictures].join("\n"));
       if (command === "printenv") return said("/home/me\n");
-      if (command === "realpath") return links[args[0]] ? said(`${links[args[0]]}\n`) : { code: 1, stdout: "", stderr: "" };
+      if (command === "realpath") return missing.includes(args[0]) ? { code: 1, stdout: "", stderr: "" } : said(`${links[args[0]] ?? args[0]}\n`);
       if (command === "head") return said(app.files[args.at(-1)]);
       if (command === "find") {
         const [folder, depth] = [args[1], Number(args[args.indexOf("-maxdepth") + 1])];
@@ -221,8 +221,8 @@ test("what the person asks for during the description wins", async () => {
   assert.equal(isDrawing("new"), false);
 });
 
-async function sentFor(files, { machine = null, privateFolders, links, openedIn, ...project } = {}) {
-  const app = start({ files, privateFolders, links });
+async function sentFor(files, { machine = null, privateFolders, links, missing, openedIn, ...project } = {}) {
+  const app = start({ files, privateFolders, links, missing });
   expectProject({ ...kite, machine, ...project });
   app.open = [space("new", "Kite", openedIn ?? project.folder ?? kite.folder, machine)];
   await app.render();
@@ -259,7 +259,33 @@ test("nothing is sent for a project in a private folder, however the folder is w
   assert.equal(await sentIn({ folder: "/data/kite", links: { "/me/Work": "/data" } }), null);
   assert.equal(await sentIn({ folder: "", openedIn: "/me/Work" }), null);
   assert.equal(await sentIn({ folder: "/home/me/Work/kite", machine: "lab" }), null);
+  assert.equal(await sentIn({ folder: "/System/Volumes/Data/me/Work/kite" }), null);
   for (const folder of ["/me", "/me/Workshop", "/me/Code"]) assert.ok(await sentIn({ folder }), folder);
+});
+
+test("nothing is sent when nobody can tell whether the folder is private", async () => {
+  const privateFolders = '["~/Work"]';
+  for (const project of [{ folder: "/me/new", missing: ["/me/new"] }, { folder: "Work/kite" }, { folder: "", openedIn: "" }]) {
+    assert.equal((await sentFor({}, { privateFolders, ...project })).sent, null, project.folder);
+    assert.ok((await sentFor({}, project)).sent, project.folder);
+  }
+  assert.ok((await sentFor({}, { privateFolders, missing: ["/me/Work"] })).sent);
+});
+
+test("a logo in a private folder stays out of the project around it", async () => {
+  const files = { "/me/Code/.git": "", "/me/Code/clients/logo.png": "", "/me/Code/docs/icon.png": "" };
+  const { sent } = await sentFor(files, { privateFolders: '["~/Code/Clients"]' });
+  assert.deepEqual(sent, ["--name=Kite", "--readme=", "--logo=/me/Code/docs/icon.png"]);
+});
+
+test("a project described before its folder became private is not drawn", async () => {
+  const about = { name: "Kite", folder: "/me/Work", machine: null, openedIn: "/me/Work" };
+  const described = { kind: "draw", isQuiet: true, about, subject: "a red kite", logo: null, programs: ["agy"], picture: "new-1.png" };
+  for (const request of [described, { ...described, about: undefined }]) {
+    const app = start({ privateFolders: '["~/Work"]', state: { "space.icon-requests": { new: request } }, open: [space("new", "Kite", "/me/Work")] });
+    await app.render();
+    assert.deepEqual([app.scripts.length, isDrawing("new")], [0, false]);
+  }
 });
 
 test("nothing is sent while the list of private folders has a mistake in it", async () => {
@@ -280,6 +306,9 @@ test("the menu says at once that a private folder sends nothing", async () => {
   menu.folder.type("~/Work/kite", cx);
   await settled();
   assert.match(line(), /^Sends nothing for a private folder/);
+  menu.folder.type("", cx);
+  await settled();
+  assert.equal(line(), "Sends nothing. The project shows its letter.");
   menu.folder.type("~/Code", cx);
   await settled();
   assert.match(line(), /to Anthropic/);

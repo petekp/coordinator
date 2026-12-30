@@ -5,14 +5,14 @@
 // stops when the menu closes.
 
 import { appHome, checking, exec, notify, openOverlay, pickFiles, readTextFile, setShared, shared, watchFolder, writeTextFile } from "herdr";
-import { describeProject } from "./describe-project.js";
+import { describeProject, isPrivateProject } from "./describe-project.js";
 import { findIconDrawers, scriptNames } from "./icon-programs.js";
 
 const FOLDER = "project-icons";
 // By Space: `{ picture, subject, logo }`, the file's name in the folder and what it was drawn from.
 const ICONS = "space.icons";
-// By Space: a drawing or a removal that the list has yet to finish. A new project's drawing has `about` in place of a
-// `subject` until it is described, and tells nobody when it fails.
+// By Space: a drawing or a removal that the list has yet to finish. A new project's drawing has `about`, which
+// says where the project is, gets its `subject` once it is described, and tells nobody when it fails.
 const REQUESTS = "space.icon-requests";
 // The icon menu to open again once a logo is picked for it.
 const PICKING = "space.icon-picking";
@@ -120,7 +120,7 @@ export class IconJobs {
     this.busy.add(spaceId);
     let current = wanted;
     const describe = async () => { current = await this.describe(spaceId, wanted); };
-    if (wanted.about) await this.report(describe(), true);
+    if (wanted.about && !wanted.subject) await this.report(describe(), true);
     if (current.subject) await this.report(this.draw(spaceId, current), current.isQuiet);
     if (current.kind === "remove") await this.report(this.save(({ [spaceId]: _removed, ...rest }) => rest));
     this.busy.delete(spaceId);
@@ -132,16 +132,18 @@ export class IconJobs {
     const described = await describeProject(wanted.about, wanted.programs);
     const isReplaced = !isSame(shared(REQUESTS)?.[spaceId], wanted);
     if (!described || isReplaced) return wanted;
-    const { about: _about, ...rest } = wanted;
-    const next = { ...rest, ...described };
+    const next = { ...wanted, ...described };
     request(spaceId, next);
     return next;
   }
 
-  async draw(spaceId, { subject, logo, programs = [], picture }) {
+  async draw(spaceId, { subject, logo, programs = [], picture, isQuiet, about }) {
     parse(await readTextFile(file()));
     const isDrawn = (await picturesInFolder()).has(picture);
     if (!isDrawn) {
+      // A restart can come between the description and this, and the list of private folders can change meanwhile.
+      const mustStay = isQuiet && (!about || await isPrivateProject(about));
+      if (mustStay) return;
       const usable = programs.length ? programs : scriptNames(await findIconDrawers());
       const args = [`${appHome()}/mods/coordinator-agents/make_icon.py`, `--with=${usable.join(",")}`, ...(logo ? [`--like=${logo}`] : []), "--", subject, `${folder()}/${picture}`];
       const { code, stderr } = await exec("python3", args, { timeout: DRAW_MS });

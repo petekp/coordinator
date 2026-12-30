@@ -93,22 +93,22 @@ export class ProjectMenu {
     this.machine = null;
     this.name = InputState.new({ placeholder: "Name" });
     this.folder = InputState.new({ value: NEW_PROJECT_FOLDER });
-    this.isPrivate = false;
+    // Why this folder's project sends nothing, or null.
+    this.whyNothing = null;
     this.folder.on("change", (_e, cx) => this.checkFolder(cx));
     this.checkFolder(cx);
     focusWhenShown(this.name, cx);
   }
 
-  // Only for the line under "Draw an icon". The folder is checked again before anything is sent.
+  // For the line under "Draw an icon", which `start` keeps to. The folder is checked again before anything is sent.
   checkFolder(cx) {
     const { machine } = this;
     const folder = this.folder.value();
     cx.spawn(async (cx) => {
-      // Nothing is sent either when the list of private folders cannot be read.
-      const isPrivateFolder = await isPrivate(machine, [folder.trim()]).catch(() => true);
+      const whyNothing = await isPrivate(machine, [folder.trim()]).then((is) => (is ? PRIVATE_FOLDER : null), () => NOTHING_SENT);
       const isCurrent = machine === this.machine && folder === this.folder.value();
       if (!isCurrent) return;
-      this.isPrivate = isPrivateFolder;
+      this.whyNothing = whyNothing;
       cx.notify();
     });
   }
@@ -135,7 +135,7 @@ export class ProjectMenu {
     const { overlay } = props();
     try {
       const folder = await folderOn(machine, this.folder.value());
-      if (wantsIcon() && this.drawers.length) expectProject({ shownName: name, name: typed, folder, machine, programs: scriptNames(this.drawers) });
+      if (wantsIcon() && this.drawers.length && !this.whyNothing) expectProject({ shownName: name, name: typed, folder, machine, programs: scriptNames(this.drawers) });
       run("space.new", { name, folder: folder || undefined, tab: name, argv: program.run, machine: machine ?? "" });
       closeOverlay(overlay);
     } catch (e) {
@@ -148,7 +148,7 @@ export class ProjectMenu {
     if (!this.drawers.length) return [];
     const isOnThisComputer = !this.machine;
     const isChosen = wantsIcon();
-    const sent = this.isPrivate ? PRIVATE_FOLDER : newProjectNote(this.drawers, isOnThisComputer);
+    const sent = this.whyNothing ?? newProjectNote(this.drawers, isOnThisComputer);
     return [
       rule(t),
       item(t, { id: "draw-icon", icon: menuIcon(t, "square-pen"), label: "Draw an icon", isChosen, click: (_e, cx) => { setWantsIcon(!isChosen); cx.notify(); } }),

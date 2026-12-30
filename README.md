@@ -181,7 +181,8 @@ right-click the project and choose "Icon…".
 
 To send nothing for the projects in some folders, list those folders in
 `~/.config/herdr-app/project-icons/private-folders.json`. Their projects
-show their letter until you choose "Icon…".
+show their letter until you choose "Icon…". So does a project whose folder
+cannot be found.
 
 ```json
 ["~/Work"]
