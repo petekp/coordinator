@@ -71,7 +71,10 @@ from the ended record, when there is one.
 `hc send`, `hc read`, `hc get` and the other scripts.
 
 It prints the delegate's handle. Write that line in the task's item in
-your notes' Open section.
+your notes' Open section. For a new delegate it then names each parked item of
+your domain whose `wakes: files` line holds a file the brief mentions, or a
+file below a folder it mentions that is 3 or more deep, five at most, and how
+to add one to the delegate's work.
 
 Exit status: 0 started, 1 refused by the cap check, 2 the start could not run,
 3 started, but the agent waits on a screen the user must answer.
@@ -83,7 +86,6 @@ import argparse
 import datetime as dt
 import json
 import os
-import re
 import subprocess
 import sys
 import uuid
@@ -95,53 +97,16 @@ import brief_points  # noqa: E402
 import config  # noqa: E402
 import fleet  # noqa: E402
 import live_without_status  # noqa: E402
+import parked_files  # noqa: E402
 import parked_offers  # noqa: E402
 from brief_additions import add_points_request, add_report_section, add_shell_commands_line  # noqa: E402
 from fleet import CheckError  # noqa: E402
-from restart_screen import REPLY_MARK, TRUST_SCREEN_MARKERS, prompt_box_content  # noqa: E402
 from restore_transcript import ensure_transcript  # noqa: E402
+from startup_screens import waiting_screen  # noqa: E402
 
 CLAUDE_CODE_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 CLAUDE_CODE_MODELS = ("sonnet", "opus", "fable")
 WAITS_ON_THE_USER = 3
-# Text that only Codex's blocking startup screens show, mapped to each screen's title. The titles themselves also
-# appear in lines a running Codex shows, such as its update banner and its "hooks need review" warning.
-CODEX_WAITING_SCREENS = {
-    "Continue only if you trust these files": "Trust this folder?",
-    "Trust all and continue": "Hooks need review",
-    "Skip until next version": "Update available!",
-    "Update now (runs": "Update available!",
-}
-
-
-CLAUDE_CODE_TRUST_SCREEN = "Trust this folder?"
-CLAUDE_CODE_WAITING_SCREENS = {marker: CLAUDE_CODE_TRUST_SCREEN for marker in TRUST_SCREEN_MARKERS}
-WAITING_SCREENS = {fleet.CLAUDE: CLAUDE_CODE_WAITING_SCREENS, fleet.CODEX: CODEX_WAITING_SCREENS}
-# Codex starts a reply or command with "• ", a sent message with "› ", and its prompt box with "› ", or "» " at
-# ultra effort. Its startup screens have no "• " or "» " line, and put "› " only before a numbered option.
-CODEX_SESSION_LINE = re.compile(r"^(• |[›»] (?!\d+\. )\S)")
-
-
-def collapsed(text: str) -> str:
-    return " ".join(text.lower().split())
-
-
-def shows_claude_code_session(screen: str) -> bool:
-    """The screen holds a prompt box or a reply, which Claude Code shows only once it is past its startup screens."""
-    return prompt_box_content(screen) is not None or any(line.startswith(REPLY_MARK) for line in screen.splitlines())
-
-
-def shows_codex_session(screen: str) -> bool:
-    """The screen holds a reply, a command, a prompt box or a sent message, which Codex shows only once it is past
-    its startup screens."""
-    return any(CODEX_SESSION_LINE.match(line) for line in screen.splitlines())
-
-
-def waiting_screen(agent: str, screen: str) -> str:
-    """The title of the screen that stops Claude Code or Codex before it starts and waits for the user, or ""."""
-    past_startup = shows_codex_session(screen) if agent == fleet.CODEX else shows_claude_code_session(screen)
-    shown = "" if past_startup else collapsed(screen)
-    return next((title for text, title in WAITING_SCREENS[agent].items() if text.lower() in shown), "")
 
 
 def main_checkout(cwd: str) -> bool:
@@ -334,6 +299,8 @@ def main() -> int:
     print(f"started {args.name} as terminal {address}, tab \"{tab_label}\". Handle:")
     print(f"  - {args.name} | {address} | \"{tab_label}\" | {cwd} | {branch or commit or 'no repo'} | {session} | "
           + (resume_tail if args.resume else f"{model_and_effort}; started {started_at}; brief {brief}"))
+    if not args.resume:
+        parked_files.print_lines(domain, args.name, brief, args.cwd)
     if started["waiting_on"]:
         agent_name = fleet.AGENT_NAMES[args.agent]
         print(f"{args.name} waits on {agent_name}'s \"{started['waiting_on']}\" screen in tab \"{tab_label}\" "
