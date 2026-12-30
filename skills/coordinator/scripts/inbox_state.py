@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 
+from claude_transcripts import SESSION_FILES
 from fleet import CODEX, HOME, age, session_of
 
 SUMMARY_FORMAT = 1
@@ -74,10 +75,40 @@ def client_of(summary: dict) -> str:
     return str(summary.get("client") or CLAUDE_CODE_CLIENT)
 
 
+def is_running(pid) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def running_sessions() -> dict[str, float]:
+    """When the earliest running Claude Code process of each session started, in seconds since 1970."""
+    started = {}
+    for path in SESSION_FILES.glob("*.json"):
+        saved = as_dict(read_json(path))
+        at = saved.get("startedAt")
+        if isinstance(at, (int, float)) and is_running(saved.get("pid")):
+            session = str(saved.get("sessionId"))
+            started[session] = min(at / 1000, started.get(session, float("inf")))
+    return started
+
+
+def current_summaries() -> list[dict]:
+    """The summaries that show Inbox is loaded now. One of Claude Code's can be left from before Inbox was turned
+    off, so it counts only when a running process has written it."""
+    started = running_sessions()
+    return [summary for written, summary in dated_summaries()
+            if client_of(summary) != CLAUDE_CODE_CLIENT or written >= started.get(session_id(summary), float("inf"))]
+
+
 def is_installed() -> bool:
-    """Codex and other apps load Inbox from their own places, and show it by its summaries. One of Claude Code's
-    can be left from before Inbox was turned off there."""
-    return bool(inbox_plugins()) or any(client_of(summary) != CLAUDE_CODE_CLIENT for summary in read_summaries())
+    """Whether anything on this computer has Inbox. A project's settings or a session's arguments can load it, and
+    Codex and other apps load it from their own places, so its summaries show it too."""
+    return bool(inbox_plugins()) or bool(current_summaries())
 
 
 def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
@@ -90,13 +121,26 @@ def is_installed_for(agent: dict, summaries: dict[str, dict]) -> bool:
     return bool(inbox_plugins())
 
 
-def holds_the_asks(inbox_setting: str) -> bool:
-    """Inbox is installed and the config's inbox setting leaves it on, so it, not the notes, holds the asks."""
-    return inbox_setting != "off" and is_installed()
+def is_installed_for_new_sessions() -> bool:
+    """Whether the user's Claude Code loads Inbox, or another app shows it by its summaries. A running Claude Code
+    session can have it from its project or arguments, which says nothing about another session."""
+    return bool(inbox_plugins()) or any(client_of(summary) != CLAUDE_CODE_CLIENT for summary in read_summaries())
 
 
-def read_summaries() -> list[dict]:
-    """Every summary, in any format, the last written one last."""
+def holds_the_asks(inbox_setting: str, coordinators: list[dict]) -> bool:
+    """Whether Inbox, not the notes, holds a domain's asks: the config's inbox setting leaves it on, and either the
+    user's Claude Code loads it or each of the domain's running coordinators has a summary Coordinator reads."""
+    if inbox_setting == "off":
+        return False
+    if inbox_plugins():
+        return True
+    summaries = {session_id(summary): summary for summary in current_summaries()
+                 if summary.get("format") == SUMMARY_FORMAT}
+    return bool(coordinators) and all(summary_of(agent, summaries) is not None for agent in coordinators)
+
+
+def dated_summaries() -> list[tuple[float, dict]]:
+    """Every summary, in any format, with when it was written, the last written one last."""
     found = []
     for path in summaries_folder().glob("*.json"):
         try:
@@ -106,7 +150,11 @@ def read_summaries() -> list[dict]:
         summary = read_json(path)
         if isinstance(summary, dict):
             found.append((written, path.name, summary))
-    return [summary for _, _, summary in sorted(found, key=lambda entry: entry[:2])]
+    return [(written, summary) for written, _, summary in sorted(found, key=lambda entry: entry[:2])]
+
+
+def read_summaries() -> list[dict]:
+    return [summary for _, summary in dated_summaries()]
 
 
 def session_id(summary: dict) -> str:

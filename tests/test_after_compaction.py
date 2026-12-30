@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import unittest
@@ -83,6 +84,18 @@ class TestAfterCompaction(unittest.TestCase):
         self.assertIn("Waiting on the user (1):", res.stdout.splitlines())
         self.assertIn("notes  Ask: red or blue?", res.stdout)
         self.assertNotIn("Nothing waits", res.stdout)
+
+    def test_one_domains_inbox_does_not_hide_the_asks_in_another_domains_notes(self):
+        for domain in ("demo", "other"):
+            self.sb.write_notes(domain, f"# {domain}\n\n## Boundary\nOwns.\n\n## Open\n- Ask: {domain} red or blue?\n",
+                                "## Later\n\n## Done\n")
+        with_inbox = make_terminal("t4", None, "other", "working", role="coordinator")
+        with_inbox["labels"]["inbox.session"] = "sess-t4"
+        self.sb.write_running_session("sess-t4", os.getpid())
+        self.sb.write_summary("sess-t4")
+        self.terms.write_text(json.dumps([self.coordinator(), with_inbox]))
+        self.assertIn("notes  Ask: demo red or blue?", self.run_mode("demo").stdout)
+        self.assertNotIn("other red or blue?", self.run_mode("other", terminal="t4").stdout)
 
     def test_lists_an_ask_on_its_own_line_after_a_title_and_does_not_cut_it_at_vs(self):
         self.sb.write_notes("demo", "# demo\n\n## Boundary\nOwns demo.\n\n## Open\n- **Query API** (PR #212)\n  Ask: keep vs. remove the old endpoint?\n", "## Later\n\n## Done\n")

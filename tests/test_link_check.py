@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -224,6 +226,23 @@ class TestLinkCheck(unittest.TestCase):
             with self.subTest(report=report):
                 self.report(**report)
                 self.assertEqual(self.check()[1]["vignette", "inbox", "session goals"]["state"], state)
+
+    def test_inbox_that_only_a_running_session_loads_is_installed_once_that_session_has_written_a_summary(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        now = time.time()
+        cases = [("a running session", os.getpid(), now - 60, "works"),
+                 ("a summary left from before the session started", os.getpid(), now + 60, "not installed"),
+                 ("a session whose process ended", ended.pid, now - 60, "not installed")]
+        self.install_tools()
+        (self.home / ".claude" / "plugins" / "installed_plugins.json").unlink()
+        for name, pid, started, state in cases:
+            with self.subTest(name):
+                self.write_json(f".claude/sessions/{pid}.json",
+                                {"pid": pid, "sessionId": "s1", "startedAt": int(started * 1000)})
+                link = self.check()[1]["coordinator", "inbox", "saved questions and tasks"]
+                self.assertEqual(link["state"], state, link)
+                (self.home / ".claude" / "sessions" / f"{pid}.json").unlink()
 
 
 if __name__ == "__main__":
