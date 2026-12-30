@@ -5,7 +5,7 @@ import json
 import time
 import unittest
 
-from tests.helpers import POINTS, add_script_paths
+from tests.helpers import COORD_SCRIPTS, POINTS, add_script_paths
 from tests.start_case import StartCase
 
 add_script_paths()
@@ -69,6 +69,22 @@ class TestStartNamesParkedItems(StartCase):
         self.assertIn('"Rename the cache helper. Two names." (demo-later.md line 5)', after_handle)
         self.assertIn("delegate_cap.py --to d1 --send", after_handle)
         self.assertNotIn("Unrelated", started.stdout)
+
+    def test_a_resumed_delegate_gets_nothing_about_parked_items(self):
+        _, worktree = self.make_repo()
+        self.park("- **Rename the cache helper.** Two names.\n  wakes: files src/search/cache.ts")
+        self.write_brief("Change src/search/cache.ts.")
+        started = self.start_claude(worktree)
+        self.assertIn("Rename the cache helper", started.stdout)
+        session = started.stdout.split("Handle:")[1].split(" | ")[5]
+        transcripts = self.sb.root / ".claude" / "projects" / "demo"
+        transcripts.mkdir(parents=True)
+        (transcripts / f"{session}.jsonl").write_text('{"type":"user","timestamp":"2026-11-23T00:00:00Z"}\n')
+        (self.sb.root / "spawned").unlink()
+        resumed = self.sb.run_script(COORD_SCRIPTS / "delegate_start.py", "d1", "--task", "t", "--cwd", str(worktree),
+                                     "--resume", session, env_extra={"HC_TERMINAL_ID": "t1"})
+        self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
+        self.assertNotIn("arked item", resumed.stdout)
 
     def test_a_brief_that_touches_no_such_file_adds_nothing(self):
         _, worktree = self.make_repo()
