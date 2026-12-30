@@ -28,6 +28,9 @@ export function readersOf([first, ...others]) {
   return others.length ? `${first.through}, or ${others.map((d) => d.company).join(" or ")} if that fails` : first.through;
 }
 
+export const NOTHING_SENT = "Sends nothing. The project shows its letter.";
+export const PRIVATE_FOLDER = "Sends nothing for a private folder. The project shows its letter.";
+
 // What a new project's icon sends, and to whom. Codex gets no README: see icon_programs.py.
 export function newProjectNote(drawers, sendsLogo) {
   const readers = drawers.filter((d) => d.key !== "codex");

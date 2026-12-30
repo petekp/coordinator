@@ -5,9 +5,10 @@ import { InputState } from "gpui-base";
 import { div } from "gpui-kit";
 import { closeOverlay, machines, notify, openOverlay, props, run } from "herdr";
 import { icon } from "./icon.js";
-import { iconDrawers, newProjectNote, scriptNames } from "./icon-programs.js";
+import { NOTHING_SENT, PRIVATE_FOLDER, iconDrawers, newProjectNote, scriptNames } from "./icon-programs.js";
 import { FIELD_HEIGHT, FRAME_HEIGHT, HEADING_HEIGHT, ITEM_HEIGHT, NOTE_LINE_HEIGHT, NOTE_PADDING, RULE_HEIGHT, closeMenu, field, heading, item, menuFrame, menuIcon, note, rule } from "./menu-parts.js";
 import { expectProject, setWantsIcon, wantsIcon } from "./new-project-icon.js";
+import { isPrivate } from "./private-folders.js";
 import { sidebarWidth } from "./sidebar.js";
 import { folderOn, knownProgramsOn, programsOn } from "./start-programs.js";
 
@@ -92,11 +93,29 @@ export class ProjectMenu {
     this.machine = null;
     this.name = InputState.new({ placeholder: "Name" });
     this.folder = InputState.new({ value: NEW_PROJECT_FOLDER });
+    this.isPrivate = false;
+    this.folder.on("change", (_e, cx) => this.checkFolder(cx));
+    this.checkFolder(cx);
     focusWhenShown(this.name, cx);
+  }
+
+  // Only for the line under "Draw an icon". The folder is checked again before anything is sent.
+  checkFolder(cx) {
+    const { machine } = this;
+    const folder = this.folder.value();
+    cx.spawn(async (cx) => {
+      // Nothing is sent either when the list of private folders cannot be read.
+      const isPrivateFolder = await isPrivate(machine, [folder.trim()]).catch(() => true);
+      const isCurrent = machine === this.machine && folder === this.folder.value();
+      if (!isCurrent) return;
+      this.isPrivate = isPrivateFolder;
+      cx.notify();
+    });
   }
 
   choose(machine, cx) {
     this.machine = machine;
+    this.checkFolder(cx);
     cx.spawn(async (cx) => {
       const programs = await programsOn(machine);
       if (this.machine !== machine) return;
@@ -129,10 +148,11 @@ export class ProjectMenu {
     if (!this.drawers.length) return [];
     const isOnThisComputer = !this.machine;
     const isChosen = wantsIcon();
+    const sent = this.isPrivate ? PRIVATE_FOLDER : newProjectNote(this.drawers, isOnThisComputer);
     return [
       rule(t),
       item(t, { id: "draw-icon", icon: menuIcon(t, "square-pen"), label: "Draw an icon", isChosen, click: (_e, cx) => { setWantsIcon(!isChosen); cx.notify(); } }),
-      note(t, isChosen ? newProjectNote(this.drawers, isOnThisComputer) : "Sends nothing. The project shows its letter."),
+      note(t, isChosen ? sent : NOTHING_SENT),
     ];
   }
 

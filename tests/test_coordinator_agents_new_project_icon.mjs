@@ -2,15 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-const NAMES = ["appHome", "checking", "closeOverlay", "exec", "home", "knownAgents", "notify", "openOverlay", "pickFiles", "props", "readTextFile", "setShared", "shared", "spaces", "watchFolder", "writeTextFile"];
+const NAMES = ["appHome", "checking", "closeOverlay", "exec", "home", "knownAgents", "layout", "machines", "notify", "openOverlay", "pickFiles", "props", "readTextFile", "run", "setShared", "shared", "spaces", "watchFolder", "window", "writeTextFile"];
 const moduleOf = (lines) => `data:text/javascript,${encodeURIComponent(lines.join("\n"))}`;
 const STUBS = {
   herdr: moduleOf(NAMES.map((n) => `export const ${n} = (...args) => globalThis.app.${n}(...args);`)),
-  "gpui-kit": moduleOf(["div", "svg"].map((n) => `export const ${n} = globalThis.element;`)),
+  "gpui-kit": moduleOf(["div", "image", "svg"].map((n) => `export const ${n} = globalThis.element;`)),
   "gpui-base": moduleOf([
     ...["h_flex", "v_flex"].map((n) => `export const ${n} = globalThis.element;`),
     "export const Input = { new: globalThis.element };",
-    "export const InputState = { new: ({ value }) => ({ value: () => value, focus() {} }) };",
+    "export const InputState = { new: ({ value = \"\" }) => ({ value: () => value, focus() {}, on(_event, changed) { this.type = (text, cx) => { value = text; changed({}, cx); }; } }) };",
   ]),
 };
 registerHooks({ resolve: (name, context, next) => (STUBS[name] ? { url: STUBS[name], shortCircuit: true } : next(name, context)) });
@@ -30,13 +30,14 @@ globalThis.element = () => {
 const { IconJobs, askToDraw, askToRemove, iconOf, isDrawing } = await import("../herdr/mods/coordinator-agents/project-icons.js");
 const { drawNewProjects, expectProject, setWantsIcon, wantsIcon } = await import("../herdr/mods/coordinator-agents/new-project-icon.js");
 const { IconMenu, openIconMenu } = await import("../herdr/mods/coordinator-agents/icon-menu.js");
+const { ProjectMenu } = await import("../herdr/mods/coordinator-agents/start-menus.js");
 const { newProjectNote } = await import("../herdr/mods/coordinator-agents/icon-programs.js");
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
 const space = (id, name, folder = "/me/Code", machine = null) => ({ id, name, named: true, folder, machine, active: true });
 const kite = { shownName: "Kite", name: "Kite", folder: "/me/Code", machine: null, programs: ["agy", "claude"] };
 
-function start({ files = {}, state = {}, open = [] } = {}) {
+function start({ files = {}, state = {}, open = [], links = {}, privateFolders = null } = {}) {
   const app = globalThis.app = {
     text: "{}", pictures: new Set(), state, open, files, scripts: [], notices: [], calls: [],
     appHome: () => "/app",
@@ -46,7 +47,8 @@ function start({ files = {}, state = {}, open = [] } = {}) {
     shared: (key) => app.state[key],
     setShared: (key, value) => { app.state[key] = JSON.parse(JSON.stringify(value)); },
     notify: (notice) => app.notices.push(notice),
-    readTextFile: async () => app.text,
+    machines: () => [{ name: null, layout: "ready" }],
+    readTextFile: async (path) => (path === "/app/project-icons/private-folders.json" ? privateFolders : app.text),
     writeTextFile: async (_path, text) => { app.text = text; },
     watchFolder: () => new Promise(() => {}),
     exec: async (command, args, options) => {
@@ -54,6 +56,7 @@ function start({ files = {}, state = {}, open = [] } = {}) {
       app.calls.push({ command, args, on: options?.on ?? null });
       if (command === "ls") return said([...app.pictures].join("\n"));
       if (command === "printenv") return said("/home/me\n");
+      if (command === "realpath") return links[args[0]] ? said(`${links[args[0]]}\n`) : { code: 1, stdout: "", stderr: "" };
       if (command === "head") return said(app.files[args.at(-1)]);
       if (command === "find") {
         const [folder, depth] = [args[1], Number(args[args.indexOf("-maxdepth") + 1])];
@@ -218,10 +221,10 @@ test("what the person asks for during the description wins", async () => {
   assert.equal(isDrawing("new"), false);
 });
 
-async function sentFor(files, { machine = null, ...project } = {}) {
-  const app = start({ files });
+async function sentFor(files, { machine = null, privateFolders, links, openedIn, ...project } = {}) {
+  const app = start({ files, privateFolders, links });
   expectProject({ ...kite, machine, ...project });
-  app.open = [space("new", "Kite", project.folder ?? kite.folder, machine)];
+  app.open = [space("new", "Kite", openedIn ?? project.folder ?? kite.folder, machine)];
   await app.render();
   const sent = app.scripts[0]?.args.slice(2) ?? null;
   return { sent, app };
@@ -246,6 +249,41 @@ test("a project with no name and an empty folder is not drawn", async () => {
   const { sent, app } = await sentFor({}, { name: "" });
   assert.equal(sent, null);
   assert.deepEqual([isDrawing("new"), app.notices], [false, []]);
+});
+
+test("nothing is sent for a project in a private folder, however the folder is written", async () => {
+  const privateFolders = JSON.stringify(["~/Work", "/srv/secret/"]);
+  const sentIn = async (project) => (await sentFor({}, { privateFolders, ...project })).sent;
+  for (const folder of ["/me/Work", "/me/Work/", "/me/Work/kite", "/me/work/kite", "/srv/secret"]) assert.equal(await sentIn({ folder }), null, folder);
+  assert.equal(await sentIn({ folder: "/me/link", links: { "/me/link": "/me/Work/kite" } }), null);
+  assert.equal(await sentIn({ folder: "/data/kite", links: { "/me/Work": "/data" } }), null);
+  assert.equal(await sentIn({ folder: "", openedIn: "/me/Work" }), null);
+  assert.equal(await sentIn({ folder: "/home/me/Work/kite", machine: "lab" }), null);
+  for (const folder of ["/me", "/me/Workshop", "/me/Code"]) assert.ok(await sentIn({ folder }), folder);
+});
+
+test("nothing is sent while the list of private folders has a mistake in it", async () => {
+  for (const privateFolders of ["", "[", '{"folders": []}', '["Work"]']) {
+    const { sent, app } = await sentFor({}, { privateFolders });
+    assert.deepEqual([sent, isDrawing("new"), app.notices], [null, false, []], privateFolders);
+  }
+});
+
+test("the menu says at once that a private folder sends nothing", async () => {
+  const app = start({ privateFolders: '["~/Work"]' });
+  const cx = { notify() {}, spawn: (work) => work(cx), timer: { after() {} } };
+  const drawers = [{ key: "claude", company: "Anthropic", through: "Anthropic" }];
+  const menu = new ProjectMenu({ programs: [], drawers }, cx);
+  const line = () => menu.render({}).words.find((words) => words.startsWith("Sends"));
+  await settled();
+  assert.match(line(), /to Anthropic/);
+  menu.folder.type("~/Work/kite", cx);
+  await settled();
+  assert.match(line(), /^Sends nothing for a private folder/);
+  menu.folder.type("~/Code", cx);
+  await settled();
+  assert.match(line(), /to Anthropic/);
+  assert.equal(app.scripts.length, 0);
 });
 
 test("the row is on until it is turned off", () => {

@@ -35,8 +35,8 @@ const request = (spaceId, wanted) => setShared(REQUESTS, { ...shared(REQUESTS), 
 // The picture is named here, so a drawing that starts again after a restart makes the same file.
 const pictureFor = (spaceId) => `${spaceId.replace(/[^\w-]/g, "-")}-${Date.now()}.png`;
 export const askToDraw = (spaceId, { subject, logo, programs }) => request(spaceId, { kind: "draw", subject, logo, programs, picture: pictureFor(spaceId) });
-export const askForFirstIcon = (spaceId, { name, folder, machine, programs }) =>
-  request(spaceId, { kind: "draw", isQuiet: true, about: { name, folder, machine }, programs, picture: pictureFor(spaceId) });
+export const askForFirstIcon = (spaceId, { name, folder, machine, openedIn, programs }) =>
+  request(spaceId, { kind: "draw", isQuiet: true, about: { name, folder, machine, openedIn }, programs, picture: pictureFor(spaceId) });
 export const askToRemove = (spaceId) => request(spaceId, { kind: "remove" });
 export const askForLogo = (menu) => setShared(PICKING, menu);
 

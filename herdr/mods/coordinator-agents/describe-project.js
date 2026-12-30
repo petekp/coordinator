@@ -1,6 +1,7 @@
 // Reads what a new project's folder says about it, and has describe_icon.py turn that into a description of its icon.
 
 import { appHome, exec } from "herdr";
+import { isPrivate } from "./private-folders.js";
 import { homeOn, withoutEndSlash } from "./start-programs.js";
 
 const READ_MS = 20000;
@@ -51,8 +52,10 @@ async function readFolder(machine, typed) {
   return { readme: (start?.stdout ?? "").replaceAll("\0", ""), logos: machine ? [] : await logosIn(folder) };
 }
 
-// `{ subject, logo }`, or null when nothing is known about the project.
-export async function describeProject({ name, folder, machine }, programs) {
+// `{ subject, logo }`, or null when nothing is known about the project or its folder is private. `openedIn`: the folder
+// that the app gave the Space.
+export async function describeProject({ name, folder, machine, openedIn }, programs) {
+  if (await isPrivate(machine, [folder, openedIn])) return null;
   const { readme, logos } = await readFolder(machine, folder);
   if (!name && !readme.trim() && !logos.length) return null;
   const args = [`${appHome()}/mods/coordinator-agents/describe_icon.py`, `--with=${programs.join(",")}`, `--name=${name}`, `--readme=${readme}`, ...logos.map((logo) => `--logo=${logo}`)];

@@ -46,5 +46,5 @@ export function drawNewProjects() {
   const project = its.findLast((p) => isInItsFolder(p, made)) ?? its.at(-1);
   const rest = expected.filter((p) => p !== project).map((p) => (made ? { ...p, before: [...p.before, made.id] } : p));
   if (rest.length !== saved.length) setShared(EXPECTED, rest);
-  if (project) askForFirstIcon(made.id, project);
+  if (project) askForFirstIcon(made.id, { ...project, openedIn: made.folder });
 }
