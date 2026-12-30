@@ -120,18 +120,24 @@ test("two projects of one name each get the icon of their own folder", async () 
   assert.deepEqual(app.scripts.map((s) => s.args.find((a) => a.startsWith("--readme="))), ["--readme=About a", "--readme=About b"]);
 });
 
-test("a Space made on another screen, or in another folder, takes no icon", async () => {
+test("a Space made on another screen takes no icon, and the folder chooses between two on this one", async () => {
   const app = start();
   expectProject(kite);
   const elsewhere = { ...space("elsewhere", "Kite"), active: false };
   app.open = [elsewhere];
   await app.render();
-  app.open = [elsewhere, space("beside", "Kite", "/me/other")];
-  await app.render();
   assert.equal(app.scripts.length, 0);
-  app.open = [elsewhere, space("own", "Kite")];
+  app.open = [elsewhere, space("beside", "Kite", "/me/other"), space("own", "Kite")];
   await app.render();
   assert.deepEqual([isDrawing("own"), isDrawing("elsewhere"), isDrawing("beside")], [true, false, false]);
+});
+
+test("the only new Space of that name takes the icon, however its folder is written", async () => {
+  const app = start();
+  expectProject({ ...kite, folder: "/tmp/kite" });
+  app.open = [space("new", "Kite", "/private/tmp/kite")];
+  await app.render();
+  assert.equal(isDrawing("new"), true);
 });
 
 test("the icon menu looks again for programs that the list did not find", async () => {

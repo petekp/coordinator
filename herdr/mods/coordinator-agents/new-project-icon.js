@@ -19,12 +19,20 @@ export function expectProject({ shownName, name, folder, machine, programs }) {
 }
 
 // The app shows a new Space at once on the screen that made it, and on no other. So one that is not shown here can be
-// another computer's. With no folder typed, the app picks the folder.
+// another computer's.
 function isFor(project, space) {
   const isNew = !project.before.includes(space.id);
   const hasItsName = space.named && space.name === project.shownName && space.machine === project.machine;
-  const isInItsFolder = !project.folder || withoutEndSlash(project.folder) === withoutEndSlash(space.folder);
-  return space.active && isNew && hasItsName && isInItsFolder;
+  return space.active && isNew && hasItsName;
+}
+
+// With no folder typed, the app picks the folder.
+const isInItsFolder = (project, space) => !project.folder || withoutEndSlash(project.folder) === withoutEndSlash(space.folder);
+
+// One folder can be written in several ways, such as /tmp/a and /private/tmp/a. So the folder only chooses between several.
+function spaceOf(project) {
+  const found = spaces().filter((space) => isFor(project, space));
+  return found.length > 1 ? found.find((space) => isInItsFolder(project, space)) : found[0];
 }
 
 // The list's part: asks for the icon of each expected project whose Space has appeared.
@@ -32,9 +40,10 @@ export function drawNewProjects() {
   const saved = shared(EXPECTED) ?? [];
   if (!saved.length) return;
   const expected = saved.filter((project) => Date.now() - project.at < EXPECTED_MS);
-  const made = spaces().find((space) => expected.some((project) => isFor(project, space)));
+  const made = expected.map(spaceOf).find(Boolean);
+  const its = expected.filter((p) => made && spaceOf(p) === made);
   // An earlier project whose Space was never made must not take a later one's place.
-  const project = made && expected.findLast((p) => isFor(p, made));
+  const project = its.findLast((p) => isInItsFolder(p, made)) ?? its.at(-1);
   const rest = expected.filter((p) => p !== project).map((p) => (made ? { ...p, before: [...p.before, made.id] } : p));
   if (rest.length !== saved.length) setShared(EXPECTED, rest);
   if (project) askForFirstIcon(made.id, project);
