@@ -11,7 +11,7 @@ import { PlaceHistory } from "./place-history.js";
 // One more in each pull request that changes the layout for people who have it installed.
 // Keep "const LAYOUT_VERSION = <n>;" at the start of its line: installs read it there on GitHub,
 // and RECIPE.md's "Updating" searches git history for that text.
-const LAYOUT_VERSION = 6;
+const LAYOUT_VERSION = 7;
 // false: never contact GitHub and never show that an update exists.
 const CHECK_FOR_UPDATES = true;
 const LATEST_URL = "https://raw.githubusercontent.com/petekp/coordinator/main/herdr/mods/coordinator-topbar/main.js";
