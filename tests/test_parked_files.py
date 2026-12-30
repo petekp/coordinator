@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from tests.helpers import COORD_SCRIPTS, POINTS, add_script_paths
+from tests.helpers import COORD_SCRIPTS, POINTS, add_script_paths, make_terminal
+from tests.screens import CLAUDE_CODE_TRUST_SCREEN
 from tests.start_case import StartCase
 
 add_script_paths()
@@ -42,12 +46,34 @@ class TestMentions(unittest.TestCase):
         for written in ("packages/app/src/search/", "`packages/app/src/search`", "packages/app/src/", "packages/app/src/**"):
             self.assertTrue(matches(f"Change {written}.", path), written)
         for written in ("packages/app/", "packages/", "packages/app/src/search/other.ts", "packages/app/src/{a,b}.ts",
-                        "packages/app/src/search-old/"):
+                        "packages/app/src/search-old/", "packages/app/src/(auth)/page.tsx"):
             self.assertFalse(matches(f"Change {written}.", path), written)
 
     def test_a_path_in_a_command_does_not_match_and_text_between_code_spans_does(self):
         self.assertFalse(matches("Run `npx lint --config tools/lint/config.ts`.", "tools/lint/"))
         self.assertTrue(matches("Read `notes`, then tools/lint/config.ts and `more`.", "tools/lint/"))
+
+
+    def test_a_path_through_a_symlinked_worktree_or_home_matches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            top = Path(folder).resolve()
+            (top / "real" / "app" / "sub").mkdir(parents=True)
+            (top / "home").symlink_to(top / "real")
+            with mock.patch.dict("os.environ", {"HOME": str(top / "home")}):
+                roots = parked_files.repo_roots(str(top / "home" / "app"))
+                for start in ("~/app", f"{top}/home/app", f"{top}/real/app"):
+                    self.assertTrue(parked_files.mentions(f"Change {start}/src/a.ts.", "src/a.ts", roots), start)
+
+    def test_commas_between_a_triggers_paths_are_ignored(self):
+        self.assertEqual(parked_files.paths_of("- Item.\n  wakes: files src/a.ts, src/b/, src/c.ts"),
+                         ["src/a.ts", "src/b/", "src/c.ts"])
+
+    def test_only_a_fence_that_hides_a_later_items_files_is_reported(self):
+        later = "## Later\n\n- One.\n{0}  wakes: files a.ts\n- Two.\n{1}  wakes: files b.ts\n\n## Done\n{2}"
+        fence = "  ```\n"
+        for fences, reported in ((("", "", ""), []), (("", "", fence), []), ((fence + fence, "", ""), []),
+                                 ((fence, "", ""), [4]), ((fence, fence, ""), [4]), (("", fence, ""), [6])):
+            self.assertEqual(parked_files.fences_hiding_files(later.format(*fences)), reported, fences)
 
 
 class TestStartNamesParkedItems(StartCase):
@@ -85,6 +111,19 @@ class TestStartNamesParkedItems(StartCase):
                                      "--resume", session, env_extra={"HC_TERMINAL_ID": "t1"})
         self.assertEqual(resumed.returncode, 0, resumed.stdout + resumed.stderr)
         self.assertNotIn("arked item", resumed.stdout)
+
+    def test_a_title_the_output_cannot_encode_keeps_the_exit_status_and_the_waiting_screen_line(self):
+        _, worktree = self.make_repo()
+        self.park(f"- {'A long title ' * 8}\n  wakes: files src/a.ts")
+        self.write_brief("Change src/a.ts.")
+        waiting = dict(make_terminal("t2", "d1", "demo", "working"), state="live", status=None, exit_code=None,
+                       foreground={"pid": 1001, "argv": ["claude", "--model", "sonnet"]})
+        started = self.start(worktree, "--model", "sonnet", delegate=waiting, screen=CLAUDE_CODE_TRUST_SCREEN,
+                             listed_delegate={"address": "t2", "agent": "claude-code", "state": "live", "status": "idle"},
+                             env_extra={"PYTHONIOENCODING": "ascii"})
+        self.assertEqual(started.returncode, 3, started.stdout + started.stderr)
+        self.assertIn('A long title', started.stdout)
+        self.assertIn("Nothing was typed", started.stdout)
 
     def test_a_brief_that_touches_no_such_file_adds_nothing(self):
         _, worktree = self.make_repo()

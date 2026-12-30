@@ -5,17 +5,22 @@ The files come from the brief's text, since a new worktree has no changes yet. A
 whole: from the repo's root, or absolute inside the delegate's worktree or the repo's main checkout. A folder in the
 trigger matches every path below it. A folder in the brief matches the triggers below it when it is at least
 MIN_FOLDER_DEPTH folders deep, because one nearer the root holds too much of the repo to say what the work touches. A
-path inside a command, such as `npx lint --config tools/lint/config.ts`, does not count: the delegate runs it.
+path inside a command in a code span, such as `npx lint --config tools/lint/config.ts`, does not count: the delegate
+runs it. One in a fenced code block does.
 """
 from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
+import backlog
 import fleet
+import notes_files
 import parked_items
 import triggers
+from due_steps import CODE_FENCE, LIST_ENTRY
 
 MIN_FOLDER_DEPTH = 3
 NAMED_AT_MOST = 5
@@ -23,7 +28,7 @@ CODE_SPAN = re.compile(r"`([^`\n]+)`")
 COMMAND = re.compile(r"[^\s/]+\s")
 PATH_STARTS = r"(?<![\w.@%+~/-])"
 FILE_ENDS = r"(?![\w@%+~/-]|\.\w)"
-FOLDER_ENDS = r"(?:/?\*\*|/\*?)?(?![\w@%+~/*{<[$-]|\.\w)"
+FOLDER_ENDS = r"(?:/?\*\*|/\*?)?(?![\w@%+~/*{<[($-]|\.\w)"
 
 
 def without_commands(brief: str) -> str:
@@ -31,17 +36,22 @@ def without_commands(brief: str) -> str:
 
 
 def repo_roots(cwd: str) -> list[str]:
-    """The folders an absolute path in the brief may start with: the worktree's root and the repo's main checkout."""
-    root = fleet.git(cwd, "rev-parse", "--show-toplevel") or cwd
-    common_dir = fleet.git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    """The folders an absolute path in the brief may start with: the worktree's root, resolved and as cwd writes it, and
+    the repo's main checkout."""
+    given = Path(os.path.abspath(os.path.expanduser(cwd)))
+    root = fleet.git(str(given), "rev-parse", "--show-toplevel") or os.path.realpath(given)
+    as_given = [str(folder) for folder in (given, *given.parents) if os.path.realpath(folder) == root]
+    common_dir = fleet.git(str(given), "rev-parse", "--path-format=absolute", "--git-common-dir")
     main = [str(Path(common_dir).parent)] if common_dir and Path(common_dir).name == ".git" else []
-    return list(dict.fromkeys([root, *main]))
+    return list(dict.fromkeys([root, *as_given, *main]))
 
 
 def before_a_path(roots: list[str]) -> str:
     """A pattern for what may stand before a path from the repo's root: nothing, `./`, or a root, also from `~`."""
     home = os.path.expanduser("~")
-    from_home = ["~" + root[len(home):] for root in roots if root.startswith(home + "/")]
+    homes = [home, os.path.realpath(home)]
+    from_home = [start + root[len(one):] for root in roots for one in homes if root.startswith(one + "/")
+                 for start in ("~", *homes)]
     return "(?:" + "|".join(re.escape(f"{start}/") for start in [*roots, *from_home, "."]) + ")?"
 
 
@@ -64,8 +74,29 @@ def mentions(brief: str, path: str, roots: list[str]) -> bool:
 
 def paths_of(item_text: str) -> list[str]:
     """The paths of the item's `wakes: files` lines."""
-    return [path for trigger in triggers.wake_lines(item_text).triggers if trigger.kind == "files"
-            for path in trigger.text.split()[2:]]
+    return [path.rstrip(",") for trigger in triggers.wake_lines(item_text).triggers if trigger.kind == "files"
+            for path in trigger.text.split()[2:] if path.rstrip(",")]
+
+
+def fences_hiding_files(text: str) -> list[int]:
+    """The line of each code fence that never closes and hides a `wakes: files` line under Later. A fence that another
+    item's fence closes counts too."""
+    found, opened, in_later = [], None, False
+    hides_files = holds_an_item = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        marker = LIST_ENTRY.match(line)
+        body = line[marker.end():] if marker else line
+        if CODE_FENCE.match(body):
+            if opened and hides_files and holds_an_item:
+                found.append(opened)
+            opened = None if opened else number
+            hides_files = holds_an_item = False
+        elif notes_files.SECTION_HEADING.match(line):
+            in_later = line.rstrip() == "## Later"
+        else:
+            holds_an_item = holds_an_item or bool(backlog.LIST_ITEM.match(line) or backlog.BLOCK_HEADING.match(line))
+            hides_files = hides_files or (in_later and body.strip().startswith("wakes: files "))
+    return found + ([opened] if opened and hides_files else [])
 
 
 def waiting_on(brief: str, parked: list, roots: list[str]) -> list:
@@ -85,11 +116,20 @@ def lines(domain: str, delegate: str, brief_path: str, cwd: str) -> list[str]:
     """What to print about the domain's parked items once the delegate has started. Never raises: the delegate already
     runs."""
     try:
-        read = parked_items.read(fleet.domain_files(domain))
+        files = fleet.domain_files(domain)
+        read = parked_items.read(files)
         brief = Path(brief_path).read_text(errors="replace")
         found = waiting_on(brief, read.items, repo_roots(cwd))
+        texts = [(path, path.read_text()) for path in (files.notes, files.later) if path.is_file()]
         hidden = [f"Parked items after {path.name} line {line} were not checked: the code fence there never closes."
-                  for path, line in read.open_fences]
+                  for path, text in texts for line in fences_hiding_files(text)]
         return ([named(found, delegate)] if found else []) + hidden
     except Exception as error:
         return [f"The parked items were not checked: {' '.join(str(error).split()) or type(error).__name__}"]
+
+
+def print_lines(domain: str, delegate: str, brief_path: str, cwd: str) -> None:
+    """Print them with each character the output cannot encode escaped, so that printing never raises either."""
+    encoding = sys.stdout.encoding or "utf-8"
+    for line in lines(domain, delegate, brief_path, cwd):
+        print(line.encode(encoding, "backslashreplace").decode(encoding))

@@ -131,7 +131,8 @@ its text, in lower case, with nothing else on the line:
   count.
 - `wakes: closed <owner>/<repo>#<number>`: that pull request or issue closes.
 - `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`:
-  `delegate_start.py` names the item when a new delegate's brief mentions one.
+  `delegate_start.py` names the item when a new delegate's brief mentions one
+  or a folder 3+ deep above it.
 - `wakes: user`; `wakes: event <words>`. The watcher does not act on these.
 - `wakes: slot`: a fix or leftover that is ready to start when a slot is free.
 

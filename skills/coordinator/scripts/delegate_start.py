@@ -299,8 +299,7 @@ def main() -> int:
     print(f"  - {args.name} | {address} | \"{tab_label}\" | {cwd} | {branch or commit or 'no repo'} | {session} | "
           + (resume_tail if args.resume else f"{model_and_effort}; started {started_at}; brief {brief}"))
     if not args.resume:
-        for line in parked_files.lines(domain, args.name, brief, cwd):
-            print(line)
+        parked_files.print_lines(domain, args.name, brief, args.cwd)
     if started["waiting_on"]:
         agent_name = fleet.AGENT_NAMES[args.agent]
         print(f"{args.name} waits on {agent_name}'s \"{started['waiting_on']}\" screen in tab \"{tab_label}\" "
