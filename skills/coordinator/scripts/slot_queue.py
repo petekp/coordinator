@@ -134,10 +134,14 @@ def turn_ran_out(wait: dict, at: float) -> bool:
     return wait["unused"] >= UNUSED_TURNS_THAT_END_A_WAIT
 
 
+def step_of(entry: dict) -> tuple:
+    return entry.get("to"), entry.get("delegate")
+
+
 def waiting(entries: list[dict], now: float) -> dict[str, dict]:
     """Each waiting domain: its place, the start of its open turn or None, and its unused turns in a row."""
     waits: dict[str, dict] = {}
-    just_allowed: dict[str, dict] = {}
+    ended_by: dict[str, tuple[tuple, dict]] = {}
     for entry in sorted(entries, key=lambda e: e["at"]):
         domain = domain_of(entry)
         if domain is None:
@@ -154,9 +158,11 @@ def waiting(entries: list[dict], now: float) -> dict[str, dict]:
                 wait.update(turn=None, unused=0)
         elif decision == "allowed" and entry.get("adds", True) and entry.get("sent") is not False:
             if wait:
-                just_allowed[domain] = dict(waits.pop(domain), turn=None, unused=0)
-        elif decision == "sent" and entry.get("sent") is False and domain in just_allowed and not wait:
-            waits[domain] = just_allowed.pop(domain)
+                ended_by[domain] = (step_of(entry), dict(waits.pop(domain), turn=None, unused=0))
+        elif decision == "sent" and domain in ended_by and ended_by[domain][0] == step_of(entry):
+            _, ended_wait = ended_by.pop(domain)
+            if entry.get("sent") is False and not wait:
+                waits[domain] = ended_wait
         elif decision == "left":
             waits.pop(domain, None)
         elif decision == "turn" and wait and wait["turn"] is None:
