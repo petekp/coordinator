@@ -15,12 +15,9 @@ import re
 import sys
 from pathlib import Path
 
-import backlog
 import fleet
-import notes_files
 import parked_items
 import triggers
-from due_steps import CODE_FENCE, LIST_ENTRY
 
 MIN_FOLDER_DEPTH = 3
 NAMED_AT_MOST = 5
@@ -78,27 +75,6 @@ def paths_of(item_text: str) -> list[str]:
             for path in trigger.text.split()[2:] if path.rstrip(",")]
 
 
-def fences_hiding_files(text: str) -> list[int]:
-    """The line of each code fence that never closes and hides a `wakes: files` line under Later. A fence that another
-    item's fence closes counts too."""
-    found, opened, in_later = [], None, False
-    hides_files = holds_an_item = False
-    for number, line in enumerate(text.splitlines(), start=1):
-        marker = LIST_ENTRY.match(line)
-        body = line[marker.end():] if marker else line
-        if CODE_FENCE.match(body):
-            if opened and hides_files and holds_an_item:
-                found.append(opened)
-            opened = None if opened else number
-            hides_files = holds_an_item = False
-        elif notes_files.SECTION_HEADING.match(line):
-            in_later = line.rstrip() == "## Later"
-        else:
-            holds_an_item = holds_an_item or bool(backlog.LIST_ITEM.match(line) or backlog.BLOCK_HEADING.match(line))
-            hides_files = hides_files or (in_later and body.strip().startswith("wakes: files "))
-    return found + ([opened] if opened and hides_files else [])
-
-
 def waiting_on(brief: str, parked: list, roots: list[str]) -> list:
     """The parked items that wait on a file the brief mentions."""
     text = without_commands(brief)
@@ -120,16 +96,15 @@ def lines(domain: str, delegate: str, brief_path: str, cwd: str) -> list[str]:
         read = parked_items.read(files)
         brief = Path(brief_path).read_text(errors="replace")
         found = waiting_on(brief, read.items, repo_roots(cwd))
-        texts = [(path, path.read_text()) for path in (files.notes, files.later) if path.is_file()]
-        hidden = [f"Parked items after {path.name} line {line} were not checked: the code fence there never closes."
-                  for path, text in texts for line in fences_hiding_files(text)]
-        return ([named(found, delegate)] if found else []) + hidden
+        unsure = [f"Parked items after {path.name} line {line} may not have been checked: the code fence there never "
+                  "closes." for path, line in read.open_fences]
+        return ([named(found, delegate)] if found else []) + unsure
     except Exception as error:
         return [f"The parked items were not checked: {' '.join(str(error).split()) or type(error).__name__}"]
 
 
 def print_lines(domain: str, delegate: str, brief_path: str, cwd: str) -> None:
     """Print them with each character the output cannot encode escaped, so that printing never raises either."""
-    encoding = sys.stdout.encoding or "utf-8"
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     for line in lines(domain, delegate, brief_path, cwd):
         print(line.encode(encoding, "backslashreplace").decode(encoding))

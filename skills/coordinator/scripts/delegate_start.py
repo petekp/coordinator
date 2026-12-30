@@ -72,8 +72,9 @@ from the ended record, when there is one.
 
 It prints the delegate's handle. Write that line in the task's item in
 your notes' Open section. For a new delegate it then names each parked item of
-your domain whose `wakes: files` line holds a file the brief mentions, five at
-most, and how to add one to the delegate's work.
+your domain whose `wakes: files` line holds a file the brief mentions, or a
+file below a folder it mentions that is 3 or more deep, five at most, and how
+to add one to the delegate's work.
 
 Exit status: 0 started, 1 refused by the cap check, 2 the start could not run,
 3 started, but the agent waits on a screen the user must answer.

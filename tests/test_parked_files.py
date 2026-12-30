@@ -68,13 +68,6 @@ class TestMentions(unittest.TestCase):
         self.assertEqual(parked_files.paths_of("- Item.\n  wakes: files src/a.ts, src/b/, src/c.ts"),
                          ["src/a.ts", "src/b/", "src/c.ts"])
 
-    def test_only_a_fence_that_hides_a_later_items_files_is_reported(self):
-        later = "## Later\n\n- One.\n{0}  wakes: files a.ts\n- Two.\n{1}  wakes: files b.ts\n\n## Done\n{2}"
-        fence = "  ```\n"
-        for fences, reported in ((("", "", ""), []), (("", "", fence), []), ((fence + fence, "", ""), []),
-                                 ((fence, "", ""), [4]), ((fence, fence, ""), [4]), (("", fence, ""), [6])):
-            self.assertEqual(parked_files.fences_hiding_files(later.format(*fences)), reported, fences)
-
 
 class TestStartNamesParkedItems(StartCase):
     def park(self, *items: str) -> None:
@@ -125,6 +118,13 @@ class TestStartNamesParkedItems(StartCase):
         self.assertIn('A long title', started.stdout)
         self.assertIn("Nothing was typed", started.stdout)
 
+    def test_a_closed_output_raises_nothing(self):
+        self.park("- **Rename.** Two names.\n  wakes: files src/a.ts")
+        self.write_brief("Change src/a.ts.")
+        closed = self.sb.run_python("import sys, parked_files\nsys.stdout = None\n"
+                                    f"parked_files.print_lines('demo', 'd1', {str(self.brief)!r}, {str(self.sb.root)!r})")
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+
     def test_a_brief_that_touches_no_such_file_adds_nothing(self):
         _, worktree = self.make_repo()
         self.park("- **Rename the cache helper.** Two names.\n  wakes: files src/search/cache.ts")
@@ -150,7 +150,7 @@ class TestStartNamesParkedItems(StartCase):
         self.write_brief("Change src/a.ts.")
         fenced = self.start_claude(worktree)
         self.assertEqual(fenced.returncode, 0, fenced.stdout + fenced.stderr)
-        self.assertIn("Parked items after demo-later.md line 6 were not checked", fenced.stdout)
+        self.assertIn("Parked items after demo-later.md line 6 may not have been checked", fenced.stdout)
 
     def test_notes_that_cannot_be_read_give_one_line_and_no_error(self):
         self.park("- **Rename.** Two names.\n  wakes: files src/a.ts")
