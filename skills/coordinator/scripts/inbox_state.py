@@ -86,13 +86,14 @@ def is_running(pid) -> bool:
 
 
 def running_sessions() -> dict[str, float]:
-    """When each running Claude Code process started, in seconds since 1970, by the session it runs."""
+    """When the earliest running Claude Code process of each session started, in seconds since 1970."""
     started = {}
     for path in SESSION_FILES.glob("*.json"):
         saved = as_dict(read_json(path))
         at = saved.get("startedAt")
         if isinstance(at, (int, float)) and is_running(saved.get("pid")):
-            started[str(saved.get("sessionId"))] = at / 1000
+            session = str(saved.get("sessionId"))
+            started[session] = min(at / 1000, started.get(session, float("inf")))
     return started
 
 
