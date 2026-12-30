@@ -1,6 +1,7 @@
 // Reads what a new project's folder says about it, and has describe_icon.py turn that into a description of its icon.
 
 import { appHome, exec } from "herdr";
+import { isPrivate, withoutPrivateFiles } from "./private-folders.js";
 import { homeOn, withoutEndSlash } from "./start-programs.js";
 
 const READ_MS = 20000;
@@ -27,7 +28,7 @@ const LOGO_TESTS = ["(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-n
 // A logo before an icon, and one near the top of the folder before a deeper one.
 async function logosIn(folder) {
   const isLogo = (path) => /logo/i.test(nameOf(path));
-  const found = await find(null, folder, "-maxdepth", "4", ...LOGO_TESTS);
+  const found = await withoutPrivateFiles(null, folder, await find(null, folder, "-maxdepth", "4", ...LOGO_TESTS));
   return found.sort((a, b) => isLogo(b) - isLogo(a) || depthIn(folder, a) - depthIn(folder, b) || a.localeCompare(b)).slice(0, MOST_LOGOS);
 }
 
@@ -51,8 +52,13 @@ async function readFolder(machine, typed) {
   return { readme: (start?.stdout ?? "").replaceAll("\0", ""), logos: machine ? [] : await logosIn(folder) };
 }
 
-// `{ subject, logo }`, or null when nothing is known about the project.
-export async function describeProject({ name, folder, machine }, programs) {
+// `openedIn`: the folder that the app gave the Space.
+export const isPrivateProject = ({ folder, machine, openedIn }) => isPrivate(machine, [folder, openedIn]);
+
+// `{ subject, logo }`, or null when nothing is known about the project or its folder is private.
+export async function describeProject(project, programs) {
+  if (await isPrivateProject(project)) return null;
+  const { name, folder, machine } = project;
   const { readme, logos } = await readFolder(machine, folder);
   if (!name && !readme.trim() && !logos.length) return null;
   const args = [`${appHome()}/mods/coordinator-agents/describe_icon.py`, `--with=${programs.join(",")}`, `--name=${name}`, `--readme=${readme}`, ...logos.map((logo) => `--logo=${logo}`)];

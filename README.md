@@ -179,6 +179,15 @@ The menu says which companies get the project's name, README and logo. Codex
 gets no README. Uncheck "Draw an icon" to send nothing. To change an icon,
 right-click the project and choose "Icon…".
 
+To send nothing for the projects in some folders, list those folders in
+`~/.config/herdr-app/project-icons/private-folders.json`. Their projects
+show their letter until you choose "Icon…". So does a project whose folder
+cannot be found.
+
+```json
+["~/Work"]
+```
+
 ### Show your machines under the projects list
 
 The `coordinator-agents` mod can also draw the sidebar as a list of
