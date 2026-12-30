@@ -41,7 +41,7 @@ export function drawNewProjects() {
   if (!saved.length) return;
   const expected = saved.filter((project) => Date.now() - project.at < EXPECTED_MS);
   const made = expected.map(spaceOf).find(Boolean);
-  const its = expected.filter((p) => made && spaceOf(p) === made);
+  const its = expected.filter((p) => made && spaceOf(p)?.id === made.id);
   // An earlier project whose Space was never made must not take a later one's place.
   const project = its.findLast((p) => isInItsFolder(p, made)) ?? its.at(-1);
   const rest = expected.filter((p) => p !== project).map((p) => (made ? { ...p, before: [...p.before, made.id] } : p));
