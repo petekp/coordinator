@@ -130,8 +130,9 @@ its text, in lower case, with nothing else on the line:
   a version tag when the repo has no releases. Drafts and pre-releases do not
   count.
 - `wakes: closed <owner>/<repo>#<number>`: that pull request or issue closes.
-- `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`;
-  `wakes: user`; `wakes: event <words>`. The watcher does not act on these yet.
+- `wakes: files <path> <path>`, from the repo's root, a folder ending in `/`:
+  `delegate_start.py` names the item when a new delegate's brief mentions one.
+- `wakes: user`; `wakes: event <words>`. The watcher does not act on these.
 - `wakes: slot`: a fix or leftover that is ready to start when a slot is free.
 
 In a domain the config's `parked_offer_domains` lists, a `parked offer` line
