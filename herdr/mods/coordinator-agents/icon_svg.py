@@ -67,4 +67,7 @@ def checked(answer):
     root.set("height", str(SIZE))
     ElementTree.register_namespace("", SVG)
     ElementTree.register_namespace("xlink", XLINK)
-    return ElementTree.tostring(root, encoding="unicode")
+    try:
+        return ElementTree.tostring(root, encoding="unicode")
+    except RecursionError:
+        refuse("is nested too deep")

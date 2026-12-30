@@ -253,6 +253,10 @@ class CheckedSvgTest(unittest.TestCase):
             with self.subTest(inside), self.assertRaises(icon_programs.IconError):
                 icon_svg.checked(SVG.format(SHAPE + inside))
 
+    def test_a_drawing_nested_too_deep_is_refused(self):
+        with self.assertRaises(icon_programs.IconError):
+            icon_svg.checked(SVG.format("<g>" * 5000 + SHAPE + "</g>" * 5000))
+
     def test_an_answer_without_a_drawing_is_refused(self):
         for answer in ("", "No.", SVG.format(""), "<svg><path</svg>", SVG.format("<!DOCTYPE a>" + SHAPE)):
             with self.subTest(answer), self.assertRaises(icon_programs.IconError):
