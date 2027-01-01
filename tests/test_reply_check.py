@@ -43,7 +43,7 @@ class TestReplyCheck(ReplyFormatCase):
         self.assertIn('"- Web, paused: It stopped." is not a "- <Domain>, <state>: <news>" line', flagged)
 
     def test_an_opening_answer_leaves_the_status_and_questions_in_order(self):
-        answer = "Your question is about priority. Review the release first.\n\nIt unblocks both teams.\n"
+        answer = "Review the release first.\n\nIf you say yes to both projects, start with the website.\n"
         reply = self.REPLY.format(news="The preview is at https://example.org/?id=2.")
         valid = self.check("reply", answer + reply + "Needs you: Which domain goes first?\n")
         self.assertEqual(valid.returncode, 0, valid.stdout)
@@ -59,6 +59,8 @@ class TestReplyCheck(ReplyFormatCase):
             for draft in (reply.format(news=question), question + "\n" + reply.format(news="Tests passed.")):
                 self.assertEqual(self.check("reply", draft).returncode, 1, draft)
         update = reply.format(news="The test checks whether the merge works.")
+        wrapped = "The question waiting there\nis whether to merge.\n" + update
+        self.assertEqual(self.check("reply", wrapped).returncode, 1)
         self.assertEqual(self.check("reply", update).returncode, 0)
 
     def test_a_domain_appears_once(self):

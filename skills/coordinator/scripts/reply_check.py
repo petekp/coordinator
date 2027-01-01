@@ -77,7 +77,7 @@ DETAIL = re.compile(r"\bDetail:")
 QUESTION_END = re.compile(r"""\?["'’”)\]*_]*(?=\s|$)""")
 REPEATED_ASK = re.compile(
     r"\b(?:its|their|the) (?:open )?question(?: waiting (?:there|in its tab))? is (?:whether|about|if)\b"
-    r"|\bif you say yes\b",
+    r"|\beven if you say yes\b",
     re.IGNORECASE,
 )
 LIST_ITEM_BREAK = re.compile(r"\n(?=\s*(?:[-*]|\d+\.)\s)")
@@ -151,12 +151,18 @@ def roll_call_problems(found: list[tuple[str, str]], expected: list[tuple[str, s
     return problems
 
 
+def contains_question(text: str) -> bool:
+    prose = " ".join(text.split())
+    return bool(QUESTION_END.search(prose) or REPEATED_ASK.search(prose))
+
+
 def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple[str, str]] | None = None) -> list[str]:
     if not text.strip():
         return ["the reply is empty"]
     problems = [f"a line is not written yet: {PLACEHOLDER}"] if PLACEHOLDER in text else []
     found: list[tuple[str, str]] = []
     asks: list[str] = []
+    answer: list[str] = []
     in_answer = True
     for line in (line.strip() for line in text.splitlines() if line.strip()):
         domain_line = DOMAIN_LINE.match(line)
@@ -164,10 +170,7 @@ def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple
         if line.startswith(("- ", NEEDS_YOU_PREFIX.rstrip())) or heading:
             in_answer = False
         if in_answer:
-            if DETAIL.search(line):
-                problems.append('leave "Detail:" out of the opening answer')
-            if QUESTION_END.search(line) or REPEATED_ASK.search(line):
-                problems.append('keep questions out of the opening answer. Put them on "Needs you:" lines')
+            answer.append(line)
             continue
         if heading:
             problems.append(f'"{line[:50]}" is a Markdown heading; the reply has none')
@@ -179,7 +182,7 @@ def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple
             problems.append(f'"{line[:50]}" comes after a "{NEEDS_YOU_PREFIX.strip()}" line, which goes last')
         else:
             news = domain_line["news"]
-            if QUESTION_END.search(news) or REPEATED_ASK.search(news):
+            if contains_question(news):
                 problems.append(f'leave the question out of the "{domain_line["domain"]}" update. '
                                 'Use the skeleton\'s "Needs you:" line instead')
             if plain(domain_line["domain"]) in [plain(name) for name, _ in found]:
@@ -189,6 +192,11 @@ def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple
             if DETAIL.search(news):
                 problems.append(f'the "{domain_line["domain"]}" line has a "Detail:" path; leave it out unless the user asked for one')
             found.append((domain_line["domain"], domain_line["state"]))
+    opening = " ".join(answer)
+    if DETAIL.search(opening):
+        problems.append('leave "Detail:" out of the opening answer')
+    if contains_question(opening):
+        problems.append('keep questions out of the opening answer. Use the skeleton\'s "Needs you:" lines instead')
     if not found:
         problems.append("the reply has no domain lines")
     known = domains | {plain(name) for name, _ in found} | {plain(name) for name, _ in expected or []}
