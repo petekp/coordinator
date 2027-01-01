@@ -42,6 +42,27 @@ class TestReplyCheck(ReplyFormatCase):
         flagged = self.check("reply", "- Web, paused: It stopped.\n").stdout
         self.assertIn('"- Web, paused: It stopped." is not a "- <Domain>, <state>: <news>" line', flagged)
 
+    def test_an_opening_answer_leaves_the_status_and_questions_in_order(self):
+        answer = "Review the release first.\n\nIf you say yes to both projects, start with the website.\n"
+        reply = self.REPLY.format(news="The preview is at https://example.org/?id=2.")
+        valid = self.check("reply", answer + reply + "Needs you: Which domain goes first?\n")
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        for invalid in (answer, answer + "- Docs, paused: It stopped.\n" + reply,
+                        answer + reply + "More news.", answer + "Needs you:\n" + reply,
+                        answer + "Should we ship?\n" + reply):
+            self.assertEqual(self.check("reply", invalid).returncode, 1, invalid)
+
+    def test_a_childs_question_stays_out_of_the_answer_and_the_news(self):
+        reply = "- Web, waiting on you (1): {news}\nNeeds you: Web: question waits in its tab.\n"
+        for question in ("Should we merge now?", "**Merge now?**", "The question waiting there is whether to merge.",
+                         "Its question is about merging.", "It will wait even if you say yes."):
+            for draft in (reply.format(news=question), question + "\n" + reply.format(news="Tests passed.")):
+                self.assertEqual(self.check("reply", draft).returncode, 1, draft)
+        update = reply.format(news="The test checks whether the merge works.")
+        wrapped = "The question waiting there\nis whether to merge.\n" + update
+        self.assertEqual(self.check("reply", wrapped).returncode, 1)
+        self.assertEqual(self.check("reply", update).returncode, 0)
+
     def test_a_domain_appears_once(self):
         flagged = self.check("reply", "- Web, done: Fine.\n- Web, done: Also fine.\n").stdout
         self.assertIn('"Web" has more than one line', flagged)

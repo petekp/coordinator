@@ -14,7 +14,8 @@ exist. It runs the cap check, then starts Claude Code, or Codex with
 A new delegate's brief needs a "## Points" heading that holds one to three
 list entries, or the line "Not visible to the user: <reason>". Without them
 the script refuses before the cap check, changes nothing and prints what to
-add. brief.md says how to write a point.
+add. To check the points while waiting for a slot, run
+python3 brief_points.py <brief path> from the scripts folder.
 
 When the brief lacks any of the report headings "## Questions for the user",
 "## Issues filed" and "## Findings", it first adds to the brief file. A brief

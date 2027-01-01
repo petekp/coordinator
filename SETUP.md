@@ -13,7 +13,7 @@ exact command or click, and wait until they say it is done.
 
 | Tool | What it does | Needed |
 |---|---|---|
-| Coordinator skills | `/coordinator`, `/coordinator-setup` and `fleet-sweep`, from this repo | yes |
+| Coordinator skills | `/coordinator`, `/coordinator-setup`, `/fleet-sweep` and `/meta-coordinator`, from this repo | yes |
 | herdr-core (`hc`) | Runs each agent session in a terminal that stays alive | yes to start delegates; without it a coordinator still reads its notes and status, and `fleet-sweep` works |
 | Herdr app | Shows every session, with delegates nested under their coordinator | yes to start delegates; without it a coordinator still reads its notes and status, and `fleet-sweep` works |
 | Inbox plugin | One pane for every question, task and finding across sessions | recommended |
@@ -77,7 +77,23 @@ the skills into `~/.claude/skills` and `~/.agents/skills`, so the clone must
 stay where it is. Show them the script's output. It lists anything still
 missing.
 
-No configuration is needed to start. Either run `/coordinator-setup` to inspect the machine and customize settings interactively, or edit them with `scripts/config_ctl.py --set <key>=<value> --dry-run` followed by `--check`. `config_ctl.py` validates every key through `config.py` so typos or unknown keys never break the scripts. Ask whether they want either of these right away:
+No configuration is needed to start. Run `/coordinator-setup` for guided setup.
+To change a setting from the terminal, preview it first. For example, to
+limit a reply to three questions, run the preview from the clone.
+
+```sh
+python3 skills/coordinator/scripts/config_ctl.py --set max_asks=3 --dry-run
+```
+
+Show the user the diff. Once they approve it, apply the same setting and
+check the saved file.
+
+```sh
+python3 skills/coordinator/scripts/config_ctl.py --set max_asks=3
+python3 skills/coordinator/scripts/config_ctl.py --check
+```
+
+Ask whether they want either of these right away:
 
 - `delegate_claude_args`: `["--autocompact", "300000"]` makes delegates
   compact their context earlier, which keeps long tasks cheaper.

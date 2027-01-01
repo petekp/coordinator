@@ -9,8 +9,9 @@ before it is sent.
 FILE defaults to standard input. Exit status: 0 the text passes, 1 it does
 not (each problem is printed on its own line), 2 the text could not be read.
 
-A reply has one line for each child domain, in the order reply_skeleton.py
-printed them, and then a line for each thing that waits on the user:
+A reply can open with a direct answer to the user. Then it has one line
+for each child domain, in the order reply_skeleton.py printed them, and
+finally a line for each thing that waits on the user:
 
   - <Domain>, <state>: <news in one to three short sentences, or "nothing new.">
   Needs you: <Domain>: question waits in its tab.
@@ -73,6 +74,12 @@ STATE = r"(?:working|waiting on you(?: \(\d+\))?|blocked|done|idle)"
 DOMAIN_LINE = re.compile(rf"^- (?P<domain>.+?), (?P<state>{STATE}): (?P<news>\S.*)$")
 MARKDOWN_HEADING = re.compile(r"^#{1,6}(?:\s|$)")
 DETAIL = re.compile(r"\bDetail:")
+QUESTION_END = re.compile(r"""\?["'’”)\]*_]*(?=\s|$)""")
+REPEATED_ASK = re.compile(
+    r"\b(?:its|their|the) (?:open )?question(?: waiting (?:there|in its tab))? is (?:whether|about|if)\b"
+    r"|\beven if you say yes\b",
+    re.IGNORECASE,
+)
 LIST_ITEM_BREAK = re.compile(r"\n(?=\s*(?:[-*]|\d+\.)\s)")
 NOT_AN_ABBREVIATION = r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\betc\.)"
 SENTENCE_END = re.compile(NOT_AN_ABBREVIATION + r"(?<=[.!?])[\"')\]]*\s+(?=\S)")
@@ -144,17 +151,30 @@ def roll_call_problems(found: list[tuple[str, str]], expected: list[tuple[str, s
     return problems
 
 
+def contains_question(text: str) -> bool:
+    prose = " ".join(text.split())
+    return bool(QUESTION_END.search(prose) or REPEATED_ASK.search(prose))
+
+
 def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple[str, str]] | None = None) -> list[str]:
     if not text.strip():
         return ["the reply is empty"]
     problems = [f"a line is not written yet: {PLACEHOLDER}"] if PLACEHOLDER in text else []
     found: list[tuple[str, str]] = []
     asks: list[str] = []
+    answer: list[str] = []
+    in_answer = True
     for line in (line.strip() for line in text.splitlines() if line.strip()):
         domain_line = DOMAIN_LINE.match(line)
-        if MARKDOWN_HEADING.match(line):
+        heading = MARKDOWN_HEADING.match(line)
+        if line.startswith(("- ", NEEDS_YOU_PREFIX.rstrip())) or heading:
+            in_answer = False
+        if in_answer:
+            answer.append(line)
+            continue
+        if heading:
             problems.append(f'"{line[:50]}" is a Markdown heading; the reply has none')
-        elif line.startswith(NEEDS_YOU_PREFIX):
+        elif line.startswith(NEEDS_YOU_PREFIX) or line == NEEDS_YOU_PREFIX.rstrip():
             asks.append(line[len(NEEDS_YOU_PREFIX):].strip())
         elif not domain_line:
             problems.append(f'"{line[:70]}" is not a "- <Domain>, <state>: <news>" line with a state of {", ".join(STATES)}')
@@ -162,6 +182,9 @@ def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple
             problems.append(f'"{line[:50]}" comes after a "{NEEDS_YOU_PREFIX.strip()}" line, which goes last')
         else:
             news = domain_line["news"]
+            if contains_question(news):
+                problems.append(f'leave the question out of the "{domain_line["domain"]}" update. '
+                                'Use the skeleton\'s "Needs you:" line instead')
             if plain(domain_line["domain"]) in [plain(name) for name, _ in found]:
                 problems.append(f'"{domain_line["domain"]}" has more than one line; each domain appears once')
             if sentence_count(news) > MOST_SENTENCES:
@@ -169,6 +192,11 @@ def check_reply(text: str, domains: set[str] = frozenset(), expected: list[tuple
             if DETAIL.search(news):
                 problems.append(f'the "{domain_line["domain"]}" line has a "Detail:" path; leave it out unless the user asked for one')
             found.append((domain_line["domain"], domain_line["state"]))
+    opening = " ".join(answer)
+    if DETAIL.search(opening):
+        problems.append('leave "Detail:" out of the opening answer')
+    if contains_question(opening):
+        problems.append('keep questions out of the opening answer. Use the skeleton\'s "Needs you:" lines instead')
     if not found:
         problems.append("the reply has no domain lines")
     known = domains | {plain(name) for name, _ in found} | {plain(name) for name, _ in expected or []}

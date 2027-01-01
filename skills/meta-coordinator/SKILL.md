@@ -48,6 +48,9 @@ Reuse the script directory beside `/coordinator` (`../coordinator/scripts/`, or
 
 ## Reply
 
+When the user asks a question, answer it first in prose. Keep each child's
+question out of both the answer and the news. Use the helper's pointer below.
+
 Every reply has one line for each child domain, so the user finds a domain
 by where it sits. `scripts/reply_skeleton.py` prints the lines in order, each
 child's state, and "nothing new." on a child that has not changed since your
