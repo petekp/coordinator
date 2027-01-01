@@ -57,7 +57,7 @@ APP_WORKTREE_ROOTS = (
     "/.claude/worktrees/",
 )
 SELF_EXITING = {"caffeinate"}
-TERMINAL_SERVICES = {"herdr-core"}
+TERMINAL_SERVICES = {"herdr-core", "hc"}
 
 
 HC_NOT_FOUND = 3
