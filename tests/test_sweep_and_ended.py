@@ -175,7 +175,7 @@ class TestPrsAndEnded(unittest.TestCase):
 
 
 class TestProcessesInDeletedWorktrees(unittest.TestCase):
-    def test_process_run_by_a_live_agent_session_is_kept(self):
+    def test_only_a_process_with_no_live_agent_and_no_terminals_is_safe(self):
         sb = Sandbox()
         self.addCleanup(sb.cleanup)
         repo = sb.root / "repo"
@@ -188,6 +188,8 @@ class TestProcessesInDeletedWorktrees(unittest.TestCase):
             f"printf 'p4100\\ncPython\\nfcwd\\nn{gone}\\n'\n"
             f"printf 'p4200\\nchc\\nfcwd\\nn{gone}\\n'\n"
             f"printf 'p4300\\ncnode\\nfcwd\\nn{gone}\\n'\n"
+            f"printf 'p4400\\ncherdr-core\\nfcwd\\nn{gone}\\n'\n"
+            f"printf 'p4500\\nchc\\nfcwd\\nn{gone}\\n'\n"
         ))
         sb.write_stub("ps", (
             "printf '    1     0 /sbin/launchd\\n'\n"
@@ -196,12 +198,15 @@ class TestProcessesInDeletedWorktrees(unittest.TestCase):
             "printf ' 4100  4050 Python\\n'\n"
             "printf ' 4200  4100 hc\\n'\n"
             "printf ' 4300     1 node\\n'\n"
+            "printf ' 4400     1 herdr-core\\n'\n"
+            "printf ' 4500     1 hc\\n'\n"
         ))
         res = sb.run_script(SWEEP_SCRIPTS / "sweep.py", "report", str(repo), "--no-sizes")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         rows = {line.split(" process ")[1].split(" ")[0]: line.split()[0]
                 for line in res.stdout.splitlines() if " process " in line}
-        self.assertEqual(rows, {"4100": "KEEP", "4200": "KEEP", "4300": "SAFE"}, res.stdout)
+        self.assertEqual(rows, {"4100": "KEEP", "4200": "KEEP", "4300": "SAFE", "4400": "ASK", "4500": "ASK"},
+                         res.stdout)
         self.assertIn("run by live agent process 4000 claude", res.stdout)
 
     def test_process_with_unknown_ancestors_is_asked_about(self):

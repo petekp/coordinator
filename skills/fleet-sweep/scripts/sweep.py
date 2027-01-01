@@ -57,6 +57,7 @@ APP_WORKTREE_ROOTS = (
     "/.claude/worktrees/",
 )
 SELF_EXITING = {"caffeinate"}
+TERMINAL_SERVICES = {"herdr-core", "hc"}
 
 
 HC_NOT_FOUND = 3
@@ -180,7 +181,8 @@ def checked_out_branches(repo):
 
 def orphan_process_rows(procs, repos, sessions, parents, known_paths=()):
     """A process in a deleted worktree is SAFE to stop unless a live agent session runs it or one of its
-    ancestors, such as a coordinator's background watcher, or its ancestors are unknown."""
+    ancestors, such as a coordinator's background watcher, its ancestors are unknown, or it can run
+    terminals: stopping the service behind the fleet's terminals ends every session in them."""
     seen = set()
     template = CONFIG.get("worktree_template") or ""
     for pid, cmd, fd, path in procs:
@@ -193,7 +195,12 @@ def orphan_process_rows(procs, repos, sessions, parents, known_paths=()):
                 yield "ASK", f"{row} · ps failed, so whether a live agent session runs it is unknown"
                 continue
             agent = live_agent_over(pid, parents, sessions)
-            yield ("KEEP", f"{row} · run by live {agent}") if agent else ("SAFE", row)
+            if agent:
+                yield "KEEP", f"{row} · run by live {agent}"
+            elif cmd in TERMINAL_SERVICES:
+                yield "ASK", f"{row} · may run live terminals, so stopping it could end every session"
+            else:
+                yield "SAFE", row
 
 
 def known_worktree_paths():
