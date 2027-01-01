@@ -253,14 +253,13 @@ Herdr's name for each `id`, and `""` for the computer itself, as in
 
 ## Configure
 
-Every setting has a default, so you can skip this at first. To customize
-settings interactively, run `/coordinator-setup` in Claude Code or inspect and
-update settings from a terminal with `scripts/config_ctl.py` (`--detect`,
-`--show`, `--set`, `--check`). By hand, copy `config.example.json` to
-`~/.config/coordinator/config.json`, delete the keys you don't need, and edit
-the rest; `~/.config/coordinator/instructions.md` holds optional plain-English
-rules loaded at start and passed to new delegates. `COORDINATOR_CONFIG` can name
-another config file. Supports `profiles` and per-domain overrides (`domains`).
+Every setting has a default. Run `/coordinator-setup` in Claude Code or
+`python3 skills/coordinator/scripts/config_ctl.py` from the repo root
+(`--detect`, `--show`, `--set`, `--check`). To edit by hand, copy
+`config.example.json` to `~/.config/coordinator/config.json` and keep
+only your overrides. The file supports `profiles` and `domains`.
+`COORDINATOR_CONFIG` selects another file. Coordinator reads optional rules
+in `~/.config/coordinator/instructions.md` at start and passes them to delegates.
 
 | Key | What it sets | Default |
 |---|---|---|
@@ -313,10 +312,11 @@ Each script's `--help` covers it in full.
 | Script | What it does |
 |---|---|
 | `delegate_start.py` | starts a delegate, or resumes one whose terminal is gone |
+| `python3 brief_points.py <brief>` | checks a queued brief's points without editing it or taking a delegate slot |
 | `delegate_cap.py` | allows or refuses a new delegate, and sends a message to one when allowed |
 | `slot_queue.py` | prints which domains hold the global slots and the line of coordinators waiting for one; `--order` sets which domains go first |
 | `reply_skeleton.py` | for a meta-coordinator: prints the skeleton of its reply, with each child domain's state and what changed since the last reply |
-| `reply_check.py` | flags a meta-coordinator reply whose domain line runs over three sentences, and a child's report up that lacks one of its three lines |
+| `reply_check.py` | checks domain updates, questions and each child's three-line report |
 | `fleet_watch.py` | waits until something in the fleet needs the coordinator |
 | `fleet_status.py` | prints the fleet's state, grouped by who acts next; with `--resume`, also the notes to read again and whether the watcher runs; with `--after-compaction`, only the watcher, the questions and tasks waiting on the user and the live delegates, for a SessionStart hook |
 | `backlog_check.py` | prints the size of a domain's notes and the local paths in them that no longer exist, lists what a trim dropped that it must put back, and cuts Done |

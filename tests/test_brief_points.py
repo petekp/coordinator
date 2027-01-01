@@ -9,6 +9,19 @@ from tests.start_case import StartCase
 
 
 class TestBriefPoints(StartCase):
+    def test_queued_points_can_be_checked_without_a_terminal_or_edits(self):
+        point = "- Save the form. It shows a tick.\n"
+        for count, status in ((4, 2), (3, 0)):
+            brief = f"## Points\n\n{point * count}"
+            self.brief.write_text(brief)
+            checked = self.sb.run_script(COORD_SCRIPTS / "brief_points.py", str(self.brief),
+                                         env_extra={"HC_TERMINAL_ID": ""})
+            self.assertEqual(checked.returncode, status, checked.stderr)
+            if status:
+                self.assertIn("has 4 points", checked.stderr)
+            self.assertEqual(self.brief.read_text(), brief)
+            self.assertFalse((self.sb.state_dir / "cap-checks.jsonl").exists())
+
     def test_a_brief_without_points_is_refused_before_anything_changes_but_its_session_resumes(self):
         repo, worktree = self.make_repo()
         no_git_settings = {"XDG_CONFIG_HOME": str(self.sb.root / "xdg"), "GIT_CONFIG_GLOBAL": "/dev/null"}

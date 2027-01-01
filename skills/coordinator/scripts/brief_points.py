@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 from pathlib import Path
 
@@ -115,3 +116,14 @@ def check_brief(brief: str) -> None:
                          "changed") from error
     if problem:
         raise CheckError(f"{brief} {problem}. Nothing was started and the brief was not changed.\n{TEXT_TO_ADD}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check a queued brief's points without starting a delegate or editing the brief.")
+    parser.add_argument("brief", help="path to the delegate's brief")
+    args = parser.parse_args()
+    try:
+        check_brief(args.brief)
+    except (CheckError, OSError) as error:
+        parser.error(str(error))
+    print("brief points ok")

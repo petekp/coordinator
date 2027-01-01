@@ -21,14 +21,19 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
+import re
+import shlex
 import shutil
 import subprocess
 import sys
+from xml.parsers.expat import ExpatError
 
 os.environ.setdefault("COORDINATOR_CONFIG_DEFER_LOAD", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import inbox_state  # noqa: E402
+from inbox_state import as_dict, as_list, read_json  # noqa: E402
 
 TOOLS_TIMEOUT_SECONDS = 5
 
@@ -66,27 +71,59 @@ def _app_installed(cli_name: str, bundle_name: str) -> dict:
     return {"installed": bool(cli_path or bundle), "cli": cli_path, "app": bundle}
 
 
+def _runs_script(arguments: list, script: str, option: str) -> bool:
+    if not arguments or not all(isinstance(arg, str) for arg in arguments):
+        return False
+    if Path(arguments[0]).name == "env":
+        arguments = arguments[1:]
+    if arguments and re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", Path(arguments[0]).name):
+        arguments = arguments[1:]
+        while arguments and arguments[0] in ("-B", "-u", "-I", "-E", "-s", "-S", "-O"):
+            arguments = arguments[1:]
+    return len(arguments) >= 2 and Path(arguments[0]).name == script and option in arguments[1:]
+
+
 def _compact_hook_installed() -> bool:
-    settings_path = Path.home() / ".claude" / "settings.json"
-    if not settings_path.is_file():
+    settings = as_dict(read_json(Path.home() / ".claude" / "settings.json"))
+    if settings.get("disableAllHooks"):
         return False
-    try:
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    entries = ((settings.get("hooks") or {}).get("SessionStart") or [])
-    for entry in entries:
-        if not isinstance(entry, dict):
+    entries = as_dict(settings.get("hooks")).get("SessionStart")
+    for entry in map(as_dict, as_list(entries)):
+        matcher = entry.get("matcher") or ""
+        try:
+            if matcher != "*" and not re.search(matcher, "compact"):
+                continue
+        except (TypeError, re.error):
             continue
-        for hook in entry.get("hooks") or []:
-            if isinstance(hook, dict) and "fleet_status.py --after-compaction" in (hook.get("command") or ""):
+        for hook in map(as_dict, as_list(entry.get("hooks"))):
+            command = hook.get("command")
+            if not isinstance(command, str) or hook.get("type", "command") != "command":
+                continue
+            try:
+                arguments = shlex.split(command, comments=True)
+            except ValueError:
+                continue
+            if _runs_script(arguments, "fleet_status.py", "--after-compaction"):
                 return True
     return False
 
 
 def _watcher_check_scheduled() -> bool:
-    if platform.system() == "Darwin":
-        return (Path.home() / "Library" / "LaunchAgents" / "coordinator.watcher-check.plist").is_file()
+    if platform.system() != "Darwin":
+        return False
+    for path in (Path.home() / "Library" / "LaunchAgents").glob("*.plist"):
+        try:
+            with path.open("rb") as source:
+                job = as_dict(plistlib.load(source))
+        except (OSError, ValueError, ExpatError, plistlib.InvalidFileException):
+            continue
+        interval = job.get("StartInterval")
+        recurring = (type(interval) is int and interval > 0) or job.get("StartCalendarInterval")
+        if job.get("Disabled") or not recurring:
+            continue
+        arguments = as_list(job.get("ProgramArguments"))
+        if _runs_script(arguments, "watcher_check.py", "--send"):
+            return True
     return False
 
 

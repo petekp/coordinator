@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import subprocess
 import unittest
 from pathlib import Path
@@ -136,6 +137,36 @@ class TestConfigCtlAndCustomization(unittest.TestCase):
 
     def tearDown(self):
         self.sb.cleanup()
+
+    def test_detect_checks_the_compact_event_and_understands_quoted_paths(self):
+        settings = self.sb.root / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        script = '"$HOME/My Skills/fleet_status.py" --after-compaction'
+        for matcher, text, expected in (
+            ("startup", f"python3 {script}", False),
+            ("compact", f"echo {script}", False),
+            ("^compact$", f"python3 {script}", True),
+            ("compact", f"/usr/bin/env python3 -u {script}", True),
+        ):
+            entry = {"matcher": matcher, "hooks": [{"type": "command", "command": text}]}
+            settings.write_text(json.dumps({"hooks": {"SessionStart": [entry]}}))
+            result = self.sb.run_script(COORD_SCRIPTS / "config_ctl.py", "--detect")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["compact_hook_installed"], expected)
+
+    def test_detect_checks_what_a_launch_agent_runs_regardless_of_its_name(self):
+        agents = self.sb.root / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True)
+        (agents / "broken.plist").write_bytes(b'<?xml version="1.0"?><plist>')
+        job = {"Label": "watch", "StartInterval": 600, "ProgramArguments": ["/usr/bin/python3", "/bin/watcher_check.py"]}
+        (agents / "coordinator.watcher-check.plist").write_bytes(plistlib.dumps(job))
+        probe = ("import config_ctl, platform\n"
+                 "platform.system = lambda: 'Darwin'\n"
+                 "print(config_ctl._watcher_check_scheduled())")
+        self.assertEqual(self.sb.run_python(probe).stdout.strip(), "False")
+        job["ProgramArguments"].append("--send")
+        (agents / "watch.plist").write_bytes(plistlib.dumps(job, fmt=plistlib.FMT_BINARY))
+        self.assertEqual(self.sb.run_python(probe).stdout.strip(), "True")
 
     def test_config_ctl_detect_check_dry_run_set_unset_and_show(self):
         detect = self.sb.run_script(COORD_SCRIPTS / "config_ctl.py", "--detect")
